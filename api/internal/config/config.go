@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
@@ -16,7 +17,15 @@ type Config struct {
 	Port        string `env:"PORT"` // injected by Render in production
 	DatabaseURL string `env:"DATABASE_URL,required,notEmpty"`
 	RedisURL    string `env:"REDIS_URL,required,notEmpty"`
+
+	// Auth
+	JWTSecret       string        `env:"JWT_SECRET,required,notEmpty"`
+	AccessTokenTTL  time.Duration `env:"ACCESS_TOKEN_TTL" envDefault:"15m"`
+	RefreshTokenTTL time.Duration `env:"REFRESH_TOKEN_TTL" envDefault:"336h"` // 14 days
 }
+
+// minJWTSecretBytes: an HS256 key should be at least as long as its 256-bit output.
+const minJWTSecretBytes = 32
 
 // Load reads an optional .env file, then parses environment variables into Config.
 func Load() (Config, error) {
@@ -30,6 +39,10 @@ func Load() (Config, error) {
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse env: %w", err)
+	}
+
+	if len(cfg.JWTSecret) < minJWTSecretBytes {
+		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretBytes)
 	}
 
 	if cfg.HTTPAddr == "" {

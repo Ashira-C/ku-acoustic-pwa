@@ -89,6 +89,29 @@ func (q *Queries) DeleteUserParts(ctx context.Context, userID uuid.UUID) error {
 	return err
 }
 
+const getUserByID = `-- name: GetUserByID :one
+SELECT id, student_id, password_hash, name, email, role, status, created_at, updated_at, nickname FROM users
+WHERE id = $1
+`
+
+func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByID, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.StudentID,
+		&i.PasswordHash,
+		&i.Name,
+		&i.Email,
+		&i.Role,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Nickname,
+	)
+	return i, err
+}
+
 const getUserByStudentID = `-- name: GetUserByStudentID :one
 SELECT id, student_id, password_hash, name, email, role, status, created_at, updated_at, nickname FROM users
 WHERE student_id = $1

@@ -104,6 +104,17 @@ type Part struct {
 	DisplayOrder int16     `json:"display_order"`
 }
 
+type RefreshToken struct {
+	ID        uuid.UUID  `json:"id"`
+	UserID    uuid.UUID  `json:"user_id"`
+	FamilyID  uuid.UUID  `json:"family_id"`
+	TokenHash []byte     `json:"token_hash"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	RotatedAt *time.Time `json:"rotated_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
 type User struct {
 	ID           uuid.UUID  `json:"id"`
 	StudentID    string     `json:"student_id"`

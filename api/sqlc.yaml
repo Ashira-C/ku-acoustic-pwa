@@ -16,3 +16,11 @@ sql:
             go_type: "github.com/google/uuid.UUID"
           - db_type: "timestamptz"
             go_type: "time.Time"
+          # Nullable columns (e.g. refresh_tokens.revoked_at): *time.Time instead of pgtype.Timestamptz,
+          # matching emit_pointers_for_null_types used for every other nullable type.
+          - db_type: "timestamptz"
+            nullable: true
+            go_type:
+              import: "time"
+              type: "Time"
+              pointer: true

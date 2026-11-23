@@ -34,3 +34,7 @@ WHERE user_id = @user_id;
 -- name: CountActivatedUsers :one
 SELECT count(*) FROM users
 WHERE password_hash IS NOT NULL;
+
+-- name: GetUserByID :one
+SELECT * FROM users
+WHERE id = @id;

@@ -270,6 +270,32 @@ func TestLogoutRevokesOnlyThatSession(t *testing.T) {
 	assert.NoError(t, env.sessions.Logout(ctx, "junk"))
 }
 
+// Covers the frontend rule agreed on 2026-11-24: if a retry still gets
+// "already rotated", someone else is refreshing this family (the cookie did not
+// change), so the frontend calls logout with the old token before going to login.
+// Logout must then kill the whole family, including the other party's new token.
+func TestLogoutWithRotatedTokenEndsFamily(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	victim, err := env.sessions.Start(ctx, env.user)
+	require.NoError(t, err)
+
+	// An attacker holding a copy refreshes first and gets the new token.
+	attacker, err := env.sessions.Refresh(ctx, victim.RefreshToken)
+	require.NoError(t, err)
+
+	// The real user's tab tries, and tries again: still "rotated".
+	_, err = env.sessions.Refresh(ctx, victim.RefreshToken)
+	assert.ErrorIs(t, err, ErrRefreshTokenRotated)
+	_, err = env.sessions.Refresh(ctx, victim.RefreshToken)
+	assert.ErrorIs(t, err, ErrRefreshTokenRotated)
+
+	require.NoError(t, env.sessions.Logout(ctx, victim.RefreshToken))
+
+	_, err = env.sessions.Refresh(ctx, attacker.RefreshToken)
+	assert.ErrorIs(t, err, ErrInvalidRefreshToken)
+}
+
 func TestRevokeAllEndsEverySession(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()

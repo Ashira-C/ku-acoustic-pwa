@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/httpx"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
@@ -15,6 +16,10 @@ type Deps struct {
 	Logger *slog.Logger
 	Health *health.Handler
 	Parts  *part.Handler
+	Auth   *auth.Handler
+
+	// RequireAuth rejects requests without a valid access token.
+	RequireAuth gin.HandlerFunc
 }
 
 func NewRouter(d Deps) *gin.Engine {
@@ -28,8 +33,9 @@ func NewRouter(d Deps) *gin.Engine {
 	r.GET("/health", d.Health.Live)
 	r.GET("/ready", d.Health.Ready)
 
-	v1 := r.Group("/api/v1")
+	v1 := r.Group("/api/v1", httpx.NoStore())
 	d.Parts.RegisterRoutes(v1)
+	d.Auth.RegisterRoutes(v1, d.RequireAuth)
 
 	return r
 }

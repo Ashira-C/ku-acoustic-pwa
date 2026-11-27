@@ -22,6 +22,9 @@ type Config struct {
 	JWTSecret       string        `env:"JWT_SECRET,required,notEmpty"`
 	AccessTokenTTL  time.Duration `env:"ACCESS_TOKEN_TTL" envDefault:"15m"`
 	RefreshTokenTTL time.Duration `env:"REFRESH_TOKEN_TTL" envDefault:"336h"` // 14 days
+	// Secure flag on the refresh cookie. Defaults to true so production can never
+	// forget it; set false only for plain-http local development.
+	CookieSecure bool `env:"COOKIE_SECURE" envDefault:"true"`
 }
 
 // minJWTSecretBytes: an HS256 key should be at least as long as its 256-bit output.

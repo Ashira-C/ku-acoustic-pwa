@@ -63,3 +63,12 @@ func levelFor(status int) slog.Level {
 		return slog.LevelInfo
 	}
 }
+
+// NoStore stops browsers and CDNs (the Vercel rewrite sits in front of the API)
+// from caching responses, which may contain tokens or personal data.
+func NoStore() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		c.Next()
+	}
+}

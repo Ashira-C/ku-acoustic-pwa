@@ -160,6 +160,23 @@ func (q *Queries) ListParts(ctx context.Context) ([]Part, error) {
 	return items, nil
 }
 
+const updateUserPasswordHash = `-- name: UpdateUserPasswordHash :exec
+UPDATE users
+SET password_hash = $1,
+    updated_at    = now()
+WHERE id = $2
+`
+
+type UpdateUserPasswordHashParams struct {
+	PasswordHash *string   `json:"password_hash"`
+	ID           uuid.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error {
+	_, err := q.db.Exec(ctx, updateUserPasswordHash, arg.PasswordHash, arg.ID)
+	return err
+}
+
 const upsertImportedUser = `-- name: UpsertImportedUser :one
 INSERT INTO users (student_id, name, nickname, role)
 VALUES ($1, $2, $3, $4)

@@ -38,3 +38,9 @@ WHERE password_hash IS NOT NULL;
 -- name: GetUserByID :one
 SELECT * FROM users
 WHERE id = @id;
+
+-- name: UpdateUserPasswordHash :exec
+UPDATE users
+SET password_hash = @password_hash,
+    updated_at    = now()
+WHERE id = @id;

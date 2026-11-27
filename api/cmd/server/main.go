@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
@@ -55,6 +56,25 @@ func run() error {
 	queries := db.New(pool)
 	partHandler := part.NewHandler(part.NewService(part.NewRepository(queries)), logger)
 
+	// Auth: access tokens (JWT) + refresh-token sessions in Postgres + argon2id passwords.
+	accessTokens, err := auth.NewAccessTokens(cfg.JWTSecret, cfg.AccessTokenTTL)
+	if err != nil {
+		return err
+	}
+	authRepo := auth.NewRepository(pool, queries)
+	sessions := auth.NewSessions(authRepo, authRepo, accessTokens, auth.SessionConfig{
+		RefreshTTL: cfg.RefreshTokenTTL,
+		ReuseGrace: 10 * time.Second,
+	})
+	// Each argon2id hash uses ~19 MiB; Render free has 512 MB and a fraction of a CPU,
+	// so more than 2 at once would only queue on the CPU while using more memory.
+	hasher := auth.NewPasswordHasher(auth.DefaultArgon2Params, 2)
+	authenticator, err := auth.NewAuthenticator(ctx, authRepo, hasher, sessions, logger)
+	if err != nil {
+		return err
+	}
+	authHandler := auth.NewHandler(authenticator, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
+
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
 		"redis": func(ctx context.Context) error {
@@ -66,6 +86,9 @@ func run() error {
 		Logger: logger,
 		Health: healthHandler,
 		Parts:  partHandler,
+		Auth:   authHandler,
+
+		RequireAuth: auth.RequireAuth(accessTokens),
 	})
 
 	srv := &http.Server{

@@ -107,3 +107,40 @@ func (r *Repository) GetSessionUser(ctx context.Context, id uuid.UUID) (sessionU
 		CanSignIn: u.Status == db.UserStatusACTIVE && u.PasswordHash != nil,
 	}, nil
 }
+
+func (r *Repository) GetLoginUser(ctx context.Context, studentID string) (loginUser, error) {
+	u, err := r.q.GetUserByStudentID(ctx, studentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return loginUser{}, errUserNotFound
+	}
+	if err != nil {
+		return loginUser{}, err
+	}
+	return loginUser{
+		Summary:      toUserSummary(u),
+		PasswordHash: u.PasswordHash,
+		Active:       u.Status == db.UserStatusACTIVE,
+	}, nil
+}
+
+func (r *Repository) GetUserSummary(ctx context.Context, id uuid.UUID) (UserSummary, error) {
+	u, err := r.q.GetUserByID(ctx, id)
+	if err != nil {
+		return UserSummary{}, err
+	}
+	return toUserSummary(u), nil
+}
+
+func (r *Repository) UpdatePasswordHash(ctx context.Context, id uuid.UUID, hash string) error {
+	return r.q.UpdateUserPasswordHash(ctx, db.UpdateUserPasswordHashParams{PasswordHash: &hash, ID: id})
+}
+
+func toUserSummary(u db.User) UserSummary {
+	return UserSummary{
+		ID:        u.ID,
+		StudentID: u.StudentID,
+		Name:      u.Name,
+		Nickname:  u.Nickname,
+		Role:      Role(u.Role),
+	}
+}

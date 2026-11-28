@@ -36,15 +36,22 @@ type sessionManager interface {
 	RevokeAll(ctx context.Context, userID uuid.UUID) error
 }
 
-type Handler struct {
-	auth     authenticator
-	sessions sessionManager
-	cookie   CookieConfig
-	logger   *slog.Logger
+type activationFlow interface {
+	Request(ctx context.Context, studentID, email string) error
+	Verify(ctx context.Context, studentID, code string) (string, error)
+	Complete(ctx context.Context, ticket, password string) (LoginResult, error)
 }
 
-func NewHandler(a authenticator, s sessionManager, cookie CookieConfig, logger *slog.Logger) *Handler {
-	return &Handler{auth: a, sessions: s, cookie: cookie, logger: logger}
+type Handler struct {
+	auth       authenticator
+	sessions   sessionManager
+	activation activationFlow
+	cookie     CookieConfig
+	logger     *slog.Logger
+}
+
+func NewHandler(a authenticator, s sessionManager, act activationFlow, cookie CookieConfig, logger *slog.Logger) *Handler {
+	return &Handler{auth: a, sessions: s, activation: act, cookie: cookie, logger: logger}
 }
 
 // RegisterRoutes mounts /auth/*. requireAuth is RequireAuth(...), passed in
@@ -56,6 +63,10 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFun
 	g.POST("/logout", h.logout)
 	g.POST("/logout-all", requireAuth, h.logoutAll)
 	g.GET("/me", requireAuth, h.me)
+
+	g.POST("/activation/request", h.activationRequest)
+	g.POST("/activation/verify", h.activationVerify)
+	g.POST("/activation/complete", h.activationComplete)
 }
 
 type loginRequest struct {
@@ -96,6 +107,12 @@ func (h *Handler) login(c *gin.Context) {
 		return
 	}
 
+	h.signedIn(c, res)
+}
+
+// signedIn sets the refresh cookie and returns the access token and user.
+// Shared by login and the last activation step.
+func (h *Handler) signedIn(c *gin.Context, res LoginResult) {
 	h.setRefreshCookie(c, res.Tokens.RefreshToken, res.Tokens.RefreshExpiresAt)
 	c.JSON(http.StatusOK, gin.H{"data": tokenResponse{
 		AccessToken:     res.Tokens.AccessToken,
@@ -205,4 +222,99 @@ func (h *Handler) clearRefreshCookie(c *gin.Context) {
 		Secure:   h.cookie.Secure,
 		SameSite: http.SameSiteStrictMode,
 	})
+}
+
+// bindSmallJSON limits the body and decodes it; on failure it has already
+// written a 400 and returns false.
+func bindSmallJSON(c *gin.Context, dst any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLoginBodyBytes)
+	if err := c.ShouldBindJSON(dst); err != nil {
+		httpx.Error(c, http.StatusBadRequest, "invalid_request", "request body must be valid JSON")
+		return false
+	}
+	return true
+}
+
+type activationRequestBody struct {
+	StudentID string `json:"student_id"`
+	Email     string `json:"email"`
+}
+
+// activationRequest answers 202 with the same message whether or not a code
+// was sent, so it cannot be used to discover accounts.
+func (h *Handler) activationRequest(c *gin.Context) {
+	var req activationRequestBody
+	if !bindSmallJSON(c, &req) {
+		return
+	}
+	err := h.activation.Request(c.Request.Context(), req.StudentID, req.Email)
+	switch {
+	case errors.Is(err, ErrInvalidEmail):
+		httpx.Error(c, http.StatusBadRequest, "invalid_email", "use your @ku.th email address")
+		return
+	case err != nil:
+		httpx.InternalError(c, h.logger, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"data": gin.H{
+		"message": "if this account can be activated, a 6-digit code has been sent to that email",
+	}})
+}
+
+type activationVerifyBody struct {
+	StudentID string `json:"student_id"`
+	Code      string `json:"code"`
+}
+
+func (h *Handler) activationVerify(c *gin.Context) {
+	var req activationVerifyBody
+	if !bindSmallJSON(c, &req) {
+		return
+	}
+	ticket, err := h.activation.Verify(c.Request.Context(), req.StudentID, req.Code)
+	switch {
+	case errors.Is(err, ErrOTPInvalid):
+		httpx.Error(c, http.StatusBadRequest, "invalid_code", "the code is wrong or has expired; request a new one if needed")
+		return
+	case err != nil:
+		httpx.InternalError(c, h.logger, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"activation_token": ticket}})
+}
+
+type activationCompleteBody struct {
+	ActivationToken string `json:"activation_token"`
+	Password        string `json:"password"`
+}
+
+func (h *Handler) activationComplete(c *gin.Context) {
+	var req activationCompleteBody
+	if !bindSmallJSON(c, &req) {
+		return
+	}
+	res, err := h.activation.Complete(c.Request.Context(), req.ActivationToken, req.Password)
+	var weak *WeakPasswordError
+	switch {
+	case errors.As(err, &weak):
+		httpx.Error(c, http.StatusBadRequest, "weak_password", weak.Reason)
+		return
+	case errors.Is(err, ErrTicketInvalid):
+		httpx.Error(c, http.StatusBadRequest, "activation_expired", "this step has expired; start the activation again")
+		return
+	case errors.Is(err, ErrAlreadyActivated):
+		httpx.Error(c, http.StatusConflict, "already_activated", "this account is already activated; sign in instead")
+		return
+	case errors.Is(err, ErrEmailTaken):
+		httpx.Error(c, http.StatusConflict, "email_taken", "this email is already used by another account")
+		return
+	case errors.Is(err, ErrBusy):
+		c.Header("Retry-After", "5")
+		httpx.Error(c, http.StatusServiceUnavailable, "server_busy", "server is busy, please try again")
+		return
+	case err != nil:
+		httpx.InternalError(c, h.logger, err)
+		return
+	}
+	h.signedIn(c, res)
 }

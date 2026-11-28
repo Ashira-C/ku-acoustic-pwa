@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
@@ -143,4 +144,30 @@ func toUserSummary(u db.User) UserSummary {
 		Nickname:  u.Nickname,
 		Role:      Role(u.Role),
 	}
+}
+
+func (r *Repository) EmailInUse(ctx context.Context, email string) (bool, error) {
+	return r.q.EmailInUse(ctx, email)
+}
+
+// uniqueViolation is Postgres error 23505 (here: users_email_lower_key).
+const uniqueViolation = "23505"
+
+func (r *Repository) Activate(ctx context.Context, id uuid.UUID, email, passwordHash string) error {
+	n, err := r.q.ActivateUser(ctx, db.ActivateUserParams{
+		Email:        &email,
+		PasswordHash: &passwordHash,
+		ID:           id,
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+		return errEmailConflict
+	}
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errActivateNoRows
+	}
+	return nil
 }

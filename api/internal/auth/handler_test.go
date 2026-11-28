@@ -52,10 +52,11 @@ func (f *fakeSessions) RevokeAll(_ context.Context, id uuid.UUID) error {
 }
 
 type handlerEnv struct {
-	router   *gin.Engine
-	auth     *fakeAuth
-	sessions *fakeSessions
-	access   *AccessTokens
+	router     *gin.Engine
+	auth       *fakeAuth
+	sessions   *fakeSessions
+	activation *fakeActivation
+	access     *AccessTokens
 }
 
 func newHandlerEnv(t *testing.T) *handlerEnv {
@@ -64,8 +65,8 @@ func newHandlerEnv(t *testing.T) *handlerEnv {
 	access, err := NewAccessTokens(testSecret, 15*time.Minute)
 	require.NoError(t, err)
 
-	env := &handlerEnv{auth: &fakeAuth{}, sessions: &fakeSessions{}, access: access}
-	h := NewHandler(env.auth, env.sessions, CookieConfig{Secure: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	env := &handlerEnv{auth: &fakeAuth{}, sessions: &fakeSessions{}, activation: &fakeActivation{}, access: access}
+	h := NewHandler(env.auth, env.sessions, env.activation, CookieConfig{Secure: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	env.router = gin.New()
 	h.RegisterRoutes(env.router.Group("/api/v1"), RequireAuth(access))
@@ -235,4 +236,74 @@ func TestProtectedAuthEndpoints(t *testing.T) {
 	w = env.do(http.MethodPost, "/api/v1/auth/logout-all", "", nil, token)
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []uuid.UUID{user.ID}, env.sessions.revokedAll)
+}
+
+type fakeActivation struct {
+	requestErr  error
+	verifyErr   error
+	completeRes LoginResult
+	completeErr error
+}
+
+func (f *fakeActivation) Request(context.Context, string, string) error { return f.requestErr }
+func (f *fakeActivation) Verify(context.Context, string, string) (string, error) {
+	return "ticket-123", f.verifyErr
+}
+func (f *fakeActivation) Complete(context.Context, string, string) (LoginResult, error) {
+	return f.completeRes, f.completeErr
+}
+
+func TestActivationEndpoints(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		body       string
+		setup      func(*fakeActivation)
+		wantStatus int
+		wantCode   string
+	}{
+		{"request accepted", "/api/v1/auth/activation/request", `{"student_id":"1","email":"a@ku.th"}`, nil, http.StatusAccepted, ""},
+		{"request bad email", "/api/v1/auth/activation/request", `{"student_id":"1","email":"a@gmail.com"}`,
+			func(f *fakeActivation) { f.requestErr = ErrInvalidEmail }, http.StatusBadRequest, "invalid_email"},
+		{"request not json", "/api/v1/auth/activation/request", `nope`, nil, http.StatusBadRequest, "invalid_request"},
+		{"verify ok", "/api/v1/auth/activation/verify", `{"student_id":"1","code":"123456"}`, nil, http.StatusOK, ""},
+		{"verify wrong code", "/api/v1/auth/activation/verify", `{"student_id":"1","code":"000000"}`,
+			func(f *fakeActivation) { f.verifyErr = ErrOTPInvalid }, http.StatusBadRequest, "invalid_code"},
+		{"complete weak password", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
+			func(f *fakeActivation) { f.completeErr = &WeakPasswordError{Reason: "too short"} }, http.StatusBadRequest, "weak_password"},
+		{"complete expired", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
+			func(f *fakeActivation) { f.completeErr = ErrTicketInvalid }, http.StatusBadRequest, "activation_expired"},
+		{"complete already activated", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
+			func(f *fakeActivation) { f.completeErr = ErrAlreadyActivated }, http.StatusConflict, "already_activated"},
+		{"complete email taken", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
+			func(f *fakeActivation) { f.completeErr = ErrEmailTaken }, http.StatusConflict, "email_taken"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newHandlerEnv(t)
+			if tt.setup != nil {
+				tt.setup(env.activation)
+			}
+			w := env.do(http.MethodPost, tt.path, tt.body, nil, "")
+			assert.Equal(t, tt.wantStatus, w.Code)
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, errorCode(t, w))
+			}
+		})
+	}
+}
+
+func TestActivationCompleteSignsIn(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.activation.completeRes = LoginResult{
+		Tokens: TokenPair{AccessToken: "acc", RefreshToken: "ref", RefreshExpiresAt: time.Now().Add(time.Hour)},
+		User:   UserSummary{ID: uuid.New(), StudentID: "6610000010", Role: RoleMember},
+	}
+
+	w := env.do(http.MethodPost, "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"a good long password"}`, nil, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	c := refreshCookieFrom(t, w)
+	require.NotNil(t, c, "activation ends signed in, same as login")
+	assert.Equal(t, "ref", c.Value)
+	assert.Contains(t, w.Body.String(), `"access_token":"acc"`)
 }

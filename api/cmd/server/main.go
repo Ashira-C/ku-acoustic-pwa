@@ -15,6 +15,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/mail"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
@@ -73,7 +74,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	authHandler := auth.NewHandler(authenticator, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
+	// Only "log" exists so far (config rejects anything else); the real provider comes next.
+	var mailer mail.Mailer = mail.NewLogMailer(logger)
+	activation := auth.NewActivation(authRepo, auth.NewOTPStore(rdb, cfg.JWTSecret), hasher, sessions, mailer, logger)
+	authHandler := auth.NewHandler(authenticator, sessions, activation, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,

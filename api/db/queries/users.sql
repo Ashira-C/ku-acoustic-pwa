@@ -44,3 +44,19 @@ UPDATE users
 SET password_hash = @password_hash,
     updated_at    = now()
 WHERE id = @id;
+
+-- name: EmailInUse :one
+SELECT EXISTS (
+    SELECT 1 FROM users WHERE lower(email) = lower(@email)
+);
+
+-- name: ActivateUser :execrows
+-- Guarded: only an ACTIVE account that has no password yet can be activated,
+-- so a second activation (or one racing with an admin change) updates 0 rows.
+UPDATE users
+SET email         = @email,
+    password_hash = @password_hash,
+    updated_at    = now()
+WHERE id = @id
+  AND password_hash IS NULL
+  AND status = 'ACTIVE';

@@ -11,6 +11,32 @@ import (
 	"github.com/google/uuid"
 )
 
+const activateUser = `-- name: ActivateUser :execrows
+UPDATE users
+SET email         = $1,
+    password_hash = $2,
+    updated_at    = now()
+WHERE id = $3
+  AND password_hash IS NULL
+  AND status = 'ACTIVE'
+`
+
+type ActivateUserParams struct {
+	Email        *string   `json:"email"`
+	PasswordHash *string   `json:"password_hash"`
+	ID           uuid.UUID `json:"id"`
+}
+
+// Guarded: only an ACTIVE account that has no password yet can be activated,
+// so a second activation (or one racing with an admin change) updates 0 rows.
+func (q *Queries) ActivateUser(ctx context.Context, arg ActivateUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, activateUser, arg.Email, arg.PasswordHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addUserPart = `-- name: AddUserPart :exec
 INSERT INTO user_parts (user_id, part_id)
 VALUES ($1, $2)
@@ -87,6 +113,19 @@ WHERE user_id = $1
 func (q *Queries) DeleteUserParts(ctx context.Context, userID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteUserParts, userID)
 	return err
+}
+
+const emailInUse = `-- name: EmailInUse :one
+SELECT EXISTS (
+    SELECT 1 FROM users WHERE lower(email) = lower($1)
+)
+`
+
+func (q *Queries) EmailInUse(ctx context.Context, email string) (bool, error) {
+	row := q.db.QueryRow(ctx, emailInUse, email)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const getUserByID = `-- name: GetUserByID :one

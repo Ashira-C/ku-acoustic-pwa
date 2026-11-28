@@ -25,6 +25,9 @@ type Config struct {
 	// Secure flag on the refresh cookie. Defaults to true so production can never
 	// forget it; set false only for plain-http local development.
 	CookieSecure bool `env:"COOKIE_SECURE" envDefault:"true"`
+
+	// Email. "log" prints emails to the log instead of sending (local dev only).
+	MailProvider string `env:"MAIL_PROVIDER" envDefault:"log"`
 }
 
 // minJWTSecretBytes: an HS256 key should be at least as long as its 256-bit output.
@@ -46,6 +49,15 @@ func Load() (Config, error) {
 
 	if len(cfg.JWTSecret) < minJWTSecretBytes {
 		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretBytes)
+	}
+
+	switch cfg.MailProvider {
+	case "log":
+		if cfg.IsProduction() {
+			return Config{}, errors.New(`MAIL_PROVIDER="log" only prints emails; set a real provider in production`)
+		}
+	default:
+		return Config{}, fmt.Errorf("unknown MAIL_PROVIDER %q", cfg.MailProvider)
 	}
 
 	if cfg.HTTPAddr == "" {

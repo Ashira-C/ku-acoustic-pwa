@@ -11,32 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const activateUser = `-- name: ActivateUser :execrows
-UPDATE users
-SET email         = $1,
-    password_hash = $2,
-    updated_at    = now()
-WHERE id = $3
-  AND password_hash IS NULL
-  AND status = 'ACTIVE'
-`
-
-type ActivateUserParams struct {
-	Email        *string   `json:"email"`
-	PasswordHash *string   `json:"password_hash"`
-	ID           uuid.UUID `json:"id"`
-}
-
-// Guarded: only an ACTIVE account that has no password yet can be activated,
-// so a second activation (or one racing with an admin change) updates 0 rows.
-func (q *Queries) ActivateUser(ctx context.Context, arg ActivateUserParams) (int64, error) {
-	result, err := q.db.Exec(ctx, activateUser, arg.Email, arg.PasswordHash, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const addUserPart = `-- name: AddUserPart :exec
 INSERT INTO user_parts (user_id, part_id)
 VALUES ($1, $2)
@@ -53,13 +27,14 @@ func (q *Queries) AddUserPart(ctx context.Context, arg AddUserPartParams) error 
 	return err
 }
 
-const countActivatedUsers = `-- name: CountActivatedUsers :one
+const countLinkedUsers = `-- name: CountLinkedUsers :one
 SELECT count(*) FROM users
-WHERE password_hash IS NOT NULL
+WHERE google_sub IS NOT NULL
 `
 
-func (q *Queries) CountActivatedUsers(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countActivatedUsers)
+// The importer refuses to run once anyone has signed in (linked a Google account).
+func (q *Queries) CountLinkedUsers(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countLinkedUsers)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -68,7 +43,7 @@ func (q *Queries) CountActivatedUsers(ctx context.Context) (int64, error) {
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (student_id, name, nickname, email, role, status)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, student_id, password_hash, name, email, role, status, created_at, updated_at, nickname
+RETURNING id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub
 `
 
 type CreateUserParams struct {
@@ -93,7 +68,6 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	err := row.Scan(
 		&i.ID,
 		&i.StudentID,
-		&i.PasswordHash,
 		&i.Name,
 		&i.Email,
 		&i.Role,
@@ -101,6 +75,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Nickname,
+		&i.GoogleSub,
 	)
 	return i, err
 }
@@ -115,21 +90,31 @@ func (q *Queries) DeleteUserParts(ctx context.Context, userID uuid.UUID) error {
 	return err
 }
 
-const emailInUse = `-- name: EmailInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM users WHERE lower(email) = lower($1)
-)
+const getUserByGoogleSub = `-- name: GetUserByGoogleSub :one
+SELECT id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub FROM users
+WHERE google_sub = $1
 `
 
-func (q *Queries) EmailInUse(ctx context.Context, email string) (bool, error) {
-	row := q.db.QueryRow(ctx, emailInUse, email)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+func (q *Queries) GetUserByGoogleSub(ctx context.Context, googleSub *string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByGoogleSub, googleSub)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.StudentID,
+		&i.Name,
+		&i.Email,
+		&i.Role,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Nickname,
+		&i.GoogleSub,
+	)
+	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, student_id, password_hash, name, email, role, status, created_at, updated_at, nickname FROM users
+SELECT id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub FROM users
 WHERE id = $1
 `
 
@@ -139,7 +124,6 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 	err := row.Scan(
 		&i.ID,
 		&i.StudentID,
-		&i.PasswordHash,
 		&i.Name,
 		&i.Email,
 		&i.Role,
@@ -147,12 +131,13 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Nickname,
+		&i.GoogleSub,
 	)
 	return i, err
 }
 
 const getUserByStudentID = `-- name: GetUserByStudentID :one
-SELECT id, student_id, password_hash, name, email, role, status, created_at, updated_at, nickname FROM users
+SELECT id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub FROM users
 WHERE student_id = $1
 `
 
@@ -162,7 +147,6 @@ func (q *Queries) GetUserByStudentID(ctx context.Context, studentID string) (Use
 	err := row.Scan(
 		&i.ID,
 		&i.StudentID,
-		&i.PasswordHash,
 		&i.Name,
 		&i.Email,
 		&i.Role,
@@ -170,8 +154,35 @@ func (q *Queries) GetUserByStudentID(ctx context.Context, studentID string) (Use
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Nickname,
+		&i.GoogleSub,
 	)
 	return i, err
+}
+
+const linkGoogleAccount = `-- name: LinkGoogleAccount :execrows
+UPDATE users
+SET google_sub = $1,
+    email      = $2,
+    updated_at = now()
+WHERE student_id = $3
+  AND google_sub IS NULL
+  AND status = 'ACTIVE'
+`
+
+type LinkGoogleAccountParams struct {
+	GoogleSub *string `json:"google_sub"`
+	Email     *string `json:"email"`
+	StudentID string  `json:"student_id"`
+}
+
+// Guarded: only an ACTIVE member who has not linked yet can be claimed, so a
+// second claim (or one racing with an admin change) updates 0 rows.
+func (q *Queries) LinkGoogleAccount(ctx context.Context, arg LinkGoogleAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkGoogleAccount, arg.GoogleSub, arg.Email, arg.StudentID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listParts = `-- name: ListParts :many
@@ -197,23 +208,6 @@ func (q *Queries) ListParts(ctx context.Context) ([]Part, error) {
 		return nil, err
 	}
 	return items, nil
-}
-
-const updateUserPasswordHash = `-- name: UpdateUserPasswordHash :exec
-UPDATE users
-SET password_hash = $1,
-    updated_at    = now()
-WHERE id = $2
-`
-
-type UpdateUserPasswordHashParams struct {
-	PasswordHash *string   `json:"password_hash"`
-	ID           uuid.UUID `json:"id"`
-}
-
-func (q *Queries) UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error {
-	_, err := q.db.Exec(ctx, updateUserPasswordHash, arg.PasswordHash, arg.ID)
-	return err
 }
 
 const upsertImportedUser = `-- name: UpsertImportedUser :one

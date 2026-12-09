@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -26,8 +27,12 @@ type Config struct {
 	// forget it; set false only for plain-http local development.
 	CookieSecure bool `env:"COOKIE_SECURE" envDefault:"true"`
 
-	// Email. "log" prints emails to the log instead of sending (local dev only).
-	MailProvider string `env:"MAIL_PROVIDER" envDefault:"log"`
+	// Google sign-in (OAuth client from Google Cloud Console).
+	GoogleClientID     string `env:"GOOGLE_CLIENT_ID,required,notEmpty"`
+	GoogleClientSecret string `env:"GOOGLE_CLIENT_SECRET,required,notEmpty"`
+	// Must be on the frontend origin so the callback goes through the Next.js
+	// rewrite, e.g. http://localhost:3000/api/v1/auth/google/callback in dev.
+	GoogleRedirectURL string `env:"GOOGLE_REDIRECT_URL,required,notEmpty"`
 }
 
 // minJWTSecretBytes: an HS256 key should be at least as long as its 256-bit output.
@@ -51,13 +56,11 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretBytes)
 	}
 
-	switch cfg.MailProvider {
-	case "log":
-		if cfg.IsProduction() {
-			return Config{}, errors.New(`MAIL_PROVIDER="log" only prints emails; set a real provider in production`)
-		}
-	default:
-		return Config{}, fmt.Errorf("unknown MAIL_PROVIDER %q", cfg.MailProvider)
+	if !strings.HasSuffix(cfg.GoogleRedirectURL, "/api/v1/auth/google/callback") {
+		return Config{}, errors.New("GOOGLE_REDIRECT_URL must end with /api/v1/auth/google/callback")
+	}
+	if cfg.IsProduction() && !strings.HasPrefix(cfg.GoogleRedirectURL, "https://") {
+		return Config{}, errors.New("GOOGLE_REDIRECT_URL must use https in production")
 	}
 
 	if cfg.HTTPAddr == "" {

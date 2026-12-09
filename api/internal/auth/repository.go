@@ -105,23 +105,30 @@ func (r *Repository) GetSessionUser(ctx context.Context, id uuid.UUID) (sessionU
 	return sessionUser{
 		ID:        u.ID,
 		Role:      Role(u.Role),
-		CanSignIn: u.Status == db.UserStatusACTIVE && u.PasswordHash != nil,
+		CanSignIn: u.Status == db.UserStatusACTIVE && u.GoogleSub != nil,
 	}, nil
 }
 
-func (r *Repository) GetLoginUser(ctx context.Context, studentID string) (loginUser, error) {
-	u, err := r.q.GetUserByStudentID(ctx, studentID)
+func (r *Repository) GetUserByGoogleSub(ctx context.Context, sub string) (signInUser, error) {
+	u, err := r.q.GetUserByGoogleSub(ctx, &sub)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return loginUser{}, errUserNotFound
+		return signInUser{}, errUserNotFound
 	}
 	if err != nil {
-		return loginUser{}, err
+		return signInUser{}, err
 	}
-	return loginUser{
-		Summary:      toUserSummary(u),
-		PasswordHash: u.PasswordHash,
-		Active:       u.Status == db.UserStatusACTIVE,
-	}, nil
+	return toSignInUser(u), nil
+}
+
+func (r *Repository) GetUserByStudentID(ctx context.Context, studentID string) (signInUser, error) {
+	u, err := r.q.GetUserByStudentID(ctx, studentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return signInUser{}, errUserNotFound
+	}
+	if err != nil {
+		return signInUser{}, err
+	}
+	return toSignInUser(u), nil
 }
 
 func (r *Repository) GetUserSummary(ctx context.Context, id uuid.UUID) (UserSummary, error) {
@@ -132,8 +139,34 @@ func (r *Repository) GetUserSummary(ctx context.Context, id uuid.UUID) (UserSumm
 	return toUserSummary(u), nil
 }
 
-func (r *Repository) UpdatePasswordHash(ctx context.Context, id uuid.UUID, hash string) error {
-	return r.q.UpdateUserPasswordHash(ctx, db.UpdateUserPasswordHashParams{PasswordHash: &hash, ID: id})
+// uniqueViolation is Postgres error 23505 (users.google_sub or users_email_lower_key).
+const uniqueViolation = "23505"
+
+func (r *Repository) LinkGoogleAccount(ctx context.Context, studentID, sub, email string) error {
+	n, err := r.q.LinkGoogleAccount(ctx, db.LinkGoogleAccountParams{
+		GoogleSub: &sub,
+		Email:     &email,
+		StudentID: studentID,
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+		return errLinkConflict
+	}
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errLinkNoRows
+	}
+	return nil
+}
+
+func toSignInUser(u db.User) signInUser {
+	return signInUser{
+		Summary: toUserSummary(u),
+		Active:  u.Status == db.UserStatusACTIVE,
+		Linked:  u.GoogleSub != nil,
+	}
 }
 
 func toUserSummary(u db.User) UserSummary {
@@ -144,30 +177,4 @@ func toUserSummary(u db.User) UserSummary {
 		Nickname:  u.Nickname,
 		Role:      Role(u.Role),
 	}
-}
-
-func (r *Repository) EmailInUse(ctx context.Context, email string) (bool, error) {
-	return r.q.EmailInUse(ctx, email)
-}
-
-// uniqueViolation is Postgres error 23505 (here: users_email_lower_key).
-const uniqueViolation = "23505"
-
-func (r *Repository) Activate(ctx context.Context, id uuid.UUID, email, passwordHash string) error {
-	n, err := r.q.ActivateUser(ctx, db.ActivateUserParams{
-		Email:        &email,
-		PasswordHash: &passwordHash,
-		ID:           id,
-	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
-		return errEmailConflict
-	}
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return errActivateNoRows
-	}
-	return nil
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
-	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/mail"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
@@ -57,7 +56,8 @@ func run() error {
 	queries := db.New(pool)
 	partHandler := part.NewHandler(part.NewService(part.NewRepository(queries)), logger)
 
-	// Auth: access tokens (JWT) + refresh-token sessions in Postgres + argon2id passwords.
+	// Auth: Google proves who the member is (@ku.th); sessions are our own
+	// (JWT access token + rotating refresh token stored in Postgres).
 	accessTokens, err := auth.NewAccessTokens(cfg.JWTSecret, cfg.AccessTokenTTL)
 	if err != nil {
 		return err
@@ -67,17 +67,13 @@ func run() error {
 		RefreshTTL: cfg.RefreshTokenTTL,
 		ReuseGrace: 10 * time.Second,
 	})
-	// Each argon2id hash uses ~19 MiB; Render free has 512 MB and a fraction of a CPU,
-	// so more than 2 at once would only queue on the CPU while using more memory.
-	hasher := auth.NewPasswordHasher(auth.DefaultArgon2Params, 2)
-	authenticator, err := auth.NewAuthenticator(ctx, authRepo, hasher, sessions, logger)
-	if err != nil {
-		return err
-	}
-	// Only "log" exists so far (config rejects anything else); the real provider comes next.
-	var mailer mail.Mailer = mail.NewLogMailer(logger)
-	activation := auth.NewActivation(authRepo, auth.NewOTPStore(rdb, cfg.JWTSecret), hasher, sessions, mailer, logger)
-	authHandler := auth.NewHandler(authenticator, sessions, activation, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
+	google := auth.NewGoogleProvider(ctx, auth.GoogleConfig{
+		ClientID:     cfg.GoogleClientID,
+		ClientSecret: cfg.GoogleClientSecret,
+		RedirectURL:  cfg.GoogleRedirectURL,
+	})
+	signIn := auth.NewSignIn(authRepo, sessions, cfg.JWTSecret, logger)
+	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,

@@ -22,12 +22,12 @@ func Apply(ctx context.Context, pool *pgxpool.Pool, members []Member) error {
 
 	q := db.New(tx)
 
-	activated, err := q.CountActivatedUsers(ctx)
+	linked, err := q.CountLinkedUsers(ctx)
 	if err != nil {
-		return fmt.Errorf("count activated users: %w", err)
+		return fmt.Errorf("count linked users: %w", err)
 	}
-	if activated > 0 {
-		return fmt.Errorf("%d account(s) already activated: the importer is only for the initial load", activated)
+	if linked > 0 {
+		return fmt.Errorf("%d member(s) already signed in with Google: the importer is only for the initial load", linked)
 	}
 
 	parts, err := q.ListParts(ctx)

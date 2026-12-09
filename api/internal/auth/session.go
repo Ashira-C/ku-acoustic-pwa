@@ -54,7 +54,7 @@ type refreshStore interface {
 type sessionUser struct {
 	ID        uuid.UUID
 	Role      Role
-	CanSignIn bool // status ACTIVE and account activated (has a password)
+	CanSignIn bool // status ACTIVE and a Google account is linked
 }
 
 type userLookup interface {
@@ -156,7 +156,7 @@ func (s *Sessions) Refresh(ctx context.Context, raw string) (TokenPair, error) {
 		return TokenPair{}, fmt.Errorf("get session user: %w", err)
 	}
 	if !user.CanSignIn {
-		// Deactivated or reset since login: end every session they still have.
+		// Deactivated or unlinked since login: end every session they still have.
 		if err := s.store.RevokeAllForUser(ctx, user.ID, now); err != nil {
 			return TokenPair{}, fmt.Errorf("revoke sessions of inactive user: %w", err)
 		}
@@ -199,7 +199,7 @@ func (s *Sessions) Logout(ctx context.Context, raw string) error {
 }
 
 // RevokeAll ends every session of a user. Call it on "log out everywhere",
-// password change, password reset, admin reset activation, and deactivation.
+// admin unlinking a Google account, and deactivation (INACTIVE/ALUMNI).
 func (s *Sessions) RevokeAll(ctx context.Context, userID uuid.UUID) error {
 	if err := s.store.RevokeAllForUser(ctx, userID, s.now()); err != nil {
 		return fmt.Errorf("revoke all sessions: %w", err)

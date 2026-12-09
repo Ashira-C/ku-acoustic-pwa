@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +19,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type fakeAuth struct {
-	result LoginResult
-	err    error
+type fakeGoogle struct {
+	gotState, gotNonce, gotVerifier string
+	identity                        GoogleIdentity
+	exchangeErr                     error
 }
 
-func (f *fakeAuth) Login(context.Context, string, string) (LoginResult, error) {
-	return f.result, f.err
+func (f *fakeGoogle) AuthCodeURL(state, nonce, verifier string) string {
+	f.gotState, f.gotNonce, f.gotVerifier = state, nonce, verifier
+	return "https://accounts.google.com/o/oauth2/auth?state=" + url.QueryEscape(state)
 }
-func (f *fakeAuth) Me(context.Context, uuid.UUID) (UserSummary, error) { return f.result.User, nil }
+
+func (f *fakeGoogle) Exchange(_ context.Context, _, verifier, nonce string) (GoogleIdentity, error) {
+	f.gotVerifier, f.gotNonce = verifier, nonce
+	return f.identity, f.exchangeErr
+}
+
+type fakeSignIn struct {
+	outcome     SignInOutcome
+	completeErr error
+	linkRes     LoginResult
+	linkErr     error
+	gotTicket   string
+	me          UserSummary
+}
+
+func (f *fakeSignIn) Complete(context.Context, GoogleIdentity) (SignInOutcome, error) {
+	return f.outcome, f.completeErr
+}
+
+func (f *fakeSignIn) Link(_ context.Context, ticket, _ string) (LoginResult, error) {
+	f.gotTicket = ticket
+	return f.linkRes, f.linkErr
+}
+
+func (f *fakeSignIn) Me(context.Context, uuid.UUID) (UserSummary, error) { return f.me, nil }
 
 type fakeSessions struct {
 	refreshPair TokenPair
@@ -52,11 +79,11 @@ func (f *fakeSessions) RevokeAll(_ context.Context, id uuid.UUID) error {
 }
 
 type handlerEnv struct {
-	router     *gin.Engine
-	auth       *fakeAuth
-	sessions   *fakeSessions
-	activation *fakeActivation
-	access     *AccessTokens
+	router   *gin.Engine
+	google   *fakeGoogle
+	signIn   *fakeSignIn
+	sessions *fakeSessions
+	access   *AccessTokens
 }
 
 func newHandlerEnv(t *testing.T) *handlerEnv {
@@ -65,19 +92,19 @@ func newHandlerEnv(t *testing.T) *handlerEnv {
 	access, err := NewAccessTokens(testSecret, 15*time.Minute)
 	require.NoError(t, err)
 
-	env := &handlerEnv{auth: &fakeAuth{}, sessions: &fakeSessions{}, activation: &fakeActivation{}, access: access}
-	h := NewHandler(env.auth, env.sessions, env.activation, CookieConfig{Secure: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	env := &handlerEnv{google: &fakeGoogle{}, signIn: &fakeSignIn{}, sessions: &fakeSessions{}, access: access}
+	h := NewHandler(env.google, env.signIn, env.sessions, CookieConfig{Secure: true}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	env.router = gin.New()
 	h.RegisterRoutes(env.router.Group("/api/v1"), RequireAuth(access))
 	return env
 }
 
-func (e *handlerEnv) do(method, path, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
+func (e *handlerEnv) do(method, path, body string, cookies []*http.Cookie, bearer string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	if cookie != nil {
-		req.AddCookie(cookie)
+	for _, c := range cookies {
+		req.AddCookie(c)
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -87,10 +114,9 @@ func (e *handlerEnv) do(method, path, body string, cookie *http.Cookie, bearer s
 	return w
 }
 
-func refreshCookieFrom(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
-	t.Helper()
+func cookieFrom(w *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, c := range w.Result().Cookies() {
-		if c.Name == refreshCookieName {
+		if c.Name == name {
 			return c
 		}
 	}
@@ -106,53 +132,163 @@ func errorCode(t *testing.T, w *httptest.ResponseRecorder) string {
 	return body.Error.Code
 }
 
-func TestLoginEndpointSetsSecureCookie(t *testing.T) {
-	env := newHandlerEnv(t)
-	exp := time.Now().Add(14 * 24 * time.Hour)
-	env.auth.result = LoginResult{
-		Tokens: TokenPair{AccessToken: "acc", AccessExpiresAt: time.Now().Add(15 * time.Minute), RefreshToken: "ref", RefreshExpiresAt: exp},
-		User:   UserSummary{ID: uuid.New(), StudentID: "6610000001", Role: RoleMember},
-	}
-
-	w := env.do(http.MethodPost, "/api/v1/auth/login", `{"student_id":"6610000001","password":"pw"}`, nil, "")
-	require.Equal(t, http.StatusOK, w.Code)
-
-	c := refreshCookieFrom(t, w)
+// startSignIn runs /google/start and returns the oauth cookie and the state sent to Google.
+func startSignIn(t *testing.T, env *handlerEnv) (*http.Cookie, string) {
+	t.Helper()
+	w := env.do(http.MethodGet, "/api/v1/auth/google/start", "", nil, "")
+	require.Equal(t, http.StatusFound, w.Code)
+	c := cookieFrom(w, oauthCookieName)
 	require.NotNil(t, c)
-	assert.Equal(t, "ref", c.Value)
-	assert.Equal(t, refreshCookiePath, c.Path)
-	assert.True(t, c.HttpOnly)
-	assert.True(t, c.Secure)
-	assert.Equal(t, http.SameSiteStrictMode, c.SameSite)
-	assert.Greater(t, c.MaxAge, 0)
-
-	// The refresh token must never appear in the JSON body, only in the cookie.
-	assert.NotContains(t, w.Body.String(), `"ref"`)
-	assert.Contains(t, w.Body.String(), `"access_token":"acc"`)
+	return c, env.google.gotState
 }
 
-func TestLoginEndpointErrors(t *testing.T) {
+func TestGoogleStart(t *testing.T) {
+	env := newHandlerEnv(t)
+	w := env.do(http.MethodGet, "/api/v1/auth/google/start", "", nil, "")
+
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.True(t, strings.HasPrefix(w.Header().Get("Location"), "https://accounts.google.com/"))
+
+	c := cookieFrom(w, oauthCookieName)
+	require.NotNil(t, c)
+	assert.True(t, c.HttpOnly)
+	assert.True(t, c.Secure)
+	assert.Equal(t, http.SameSiteLaxMode, c.SameSite, "must survive the redirect back from Google")
+	assert.Equal(t, googleCookiePath, c.Path)
+	assert.Equal(t, env.google.gotState+"."+env.google.gotNonce+"."+env.google.gotVerifier, c.Value)
+
+	// Fresh random values every time.
+	firstState := env.google.gotState
+	env.do(http.MethodGet, "/api/v1/auth/google/start", "", nil, "")
+	assert.NotEqual(t, firstState, env.google.gotState)
+}
+
+func TestGoogleCallbackSignsInLinkedMember(t *testing.T) {
+	env := newHandlerEnv(t)
+	oauth, state := startSignIn(t, env)
+	wantNonce, wantVerifier := env.google.gotNonce, env.google.gotVerifier
+	env.signIn.outcome = SignInOutcome{Result: &LoginResult{
+		Tokens: TokenPair{RefreshToken: "ref", RefreshExpiresAt: time.Now().Add(time.Hour)},
+	}}
+
+	w := env.do(http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), "", []*http.Cookie{oauth}, "")
+
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, pageHome, w.Header().Get("Location"))
+	assert.Equal(t, wantNonce, env.google.gotNonce, "nonce from the cookie is checked against the ID token")
+	assert.Equal(t, wantVerifier, env.google.gotVerifier, "PKCE verifier from the cookie")
+
+	ref := cookieFrom(w, refreshCookieName)
+	require.NotNil(t, ref)
+	assert.Equal(t, "ref", ref.Value)
+	assert.Equal(t, http.SameSiteStrictMode, ref.SameSite)
+	assert.NotContains(t, w.Header().Get("Location"), "ref", "no token in the URL")
+
+	used := cookieFrom(w, oauthCookieName)
+	require.NotNil(t, used)
+	assert.Less(t, used.MaxAge, 0, "oauth cookie is single use")
+}
+
+func TestGoogleCallbackFirstSignInGoesToLinkPage(t *testing.T) {
+	env := newHandlerEnv(t)
+	oauth, state := startSignIn(t, env)
+	env.signIn.outcome = SignInOutcome{LinkTicket: "ticket-xyz"}
+
+	w := env.do(http.MethodGet, "/api/v1/auth/google/callback?code=abc&state="+url.QueryEscape(state), "", []*http.Cookie{oauth}, "")
+
+	assert.Equal(t, http.StatusFound, w.Code)
+	assert.Equal(t, pageLink, w.Header().Get("Location"))
+	link := cookieFrom(w, linkCookieName)
+	require.NotNil(t, link)
+	assert.Equal(t, "ticket-xyz", link.Value)
+	assert.True(t, link.HttpOnly)
+	assert.Nil(t, cookieFrom(w, refreshCookieName), "not signed in yet")
+}
+
+func TestGoogleCallbackFailures(t *testing.T) {
 	tests := []struct {
-		name       string
-		body       string
-		authErr    error
-		wantStatus int
-		wantCode   string
+		name      string
+		query     func(state string) string
+		noCookie  bool
+		exchange  error
+		complete  error
+		wantError string
 	}{
-		{"not json", `student_id=1`, nil, http.StatusBadRequest, "invalid_request"},
-		{"bad credentials", `{"student_id":"1","password":"x"}`, ErrInvalidCredentials, http.StatusUnauthorized, "invalid_credentials"},
-		{"inactive", `{"student_id":"1","password":"x"}`, ErrAccountInactive, http.StatusForbidden, "account_inactive"},
-		{"busy", `{"student_id":"1","password":"x"}`, ErrBusy, http.StatusServiceUnavailable, "server_busy"},
-		{"unexpected", `{"student_id":"1","password":"x"}`, errors.New("boom"), http.StatusInternalServerError, "internal_error"},
+		{"user cancelled", func(string) string { return "?error=access_denied" }, false, nil, nil, "google_cancelled"},
+		{"state mismatch (login CSRF)", func(string) string { return "?code=abc&state=attacker" }, false, nil, nil, "google_failed"},
+		{"no oauth cookie", func(s string) string { return "?code=abc&state=" + url.QueryEscape(s) }, true, nil, nil, "google_failed"},
+		{"exchange fails", func(s string) string { return "?code=abc&state=" + url.QueryEscape(s) }, false, errors.New("bad code"), nil, "google_failed"},
+		{"not a KU account", func(s string) string { return "?code=abc&state=" + url.QueryEscape(s) }, false, nil, ErrNotKUAccount, "not_ku_account"},
+		{"inactive", func(s string) string { return "?code=abc&state=" + url.QueryEscape(s) }, false, nil, ErrAccountInactive, "account_inactive"},
+		{"unexpected", func(s string) string { return "?code=abc&state=" + url.QueryEscape(s) }, false, nil, errors.New("db down"), "server_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := newHandlerEnv(t)
-			env.auth.err = tt.authErr
-			w := env.do(http.MethodPost, "/api/v1/auth/login", tt.body, nil, "")
+			oauth, state := startSignIn(t, env)
+			env.google.exchangeErr = tt.exchange
+			env.signIn.completeErr = tt.complete
+			var cookies []*http.Cookie
+			if !tt.noCookie {
+				cookies = []*http.Cookie{oauth}
+			}
+
+			w := env.do(http.MethodGet, "/api/v1/auth/google/callback"+tt.query(state), "", cookies, "")
+
+			assert.Equal(t, http.StatusFound, w.Code)
+			assert.Equal(t, pageLogin+"?error="+tt.wantError, w.Header().Get("Location"))
+			assert.Nil(t, cookieFrom(w, refreshCookieName))
+		})
+	}
+}
+
+func TestGoogleLink(t *testing.T) {
+	ticket := &http.Cookie{Name: linkCookieName, Value: "ticket-xyz"}
+	tests := []struct {
+		name       string
+		cookie     *http.Cookie
+		body       string
+		linkErr    error
+		wantStatus int
+		wantCode   string
+	}{
+		{"success", ticket, `{"student_id":"6610000001"}`, nil, http.StatusOK, ""},
+		{"no ticket cookie", nil, `{"student_id":"6610000001"}`, nil, http.StatusBadRequest, "link_expired"},
+		{"not json", ticket, `nope`, nil, http.StatusBadRequest, "invalid_request"},
+		{"ticket expired", ticket, `{"student_id":"1"}`, ErrLinkTicketInvalid, http.StatusBadRequest, "link_expired"},
+		{"not in list", ticket, `{"student_id":"1"}`, ErrStudentNotFound, http.StatusNotFound, "student_not_found"},
+		{"already linked", ticket, `{"student_id":"1"}`, ErrStudentAlreadyLinked, http.StatusConflict, "student_already_linked"},
+		{"google account taken", ticket, `{"student_id":"1"}`, ErrGoogleAccountTaken, http.StatusConflict, "google_account_taken"},
+		{"inactive", ticket, `{"student_id":"1"}`, ErrAccountInactive, http.StatusForbidden, "account_inactive"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newHandlerEnv(t)
+			env.signIn.linkErr = tt.linkErr
+			env.signIn.linkRes = LoginResult{
+				Tokens: TokenPair{AccessToken: "acc", RefreshToken: "ref", RefreshExpiresAt: time.Now().Add(time.Hour)},
+				User:   UserSummary{ID: uuid.New(), StudentID: "6610000001", Role: RoleMember},
+			}
+			var cookies []*http.Cookie
+			if tt.cookie != nil {
+				cookies = []*http.Cookie{tt.cookie}
+			}
+
+			w := env.do(http.MethodPost, "/api/v1/auth/google/link", tt.body, cookies, "")
+
 			assert.Equal(t, tt.wantStatus, w.Code)
-			assert.Equal(t, tt.wantCode, errorCode(t, w))
-			assert.Nil(t, refreshCookieFrom(t, w), "no cookie on failure")
+			if tt.wantCode != "" {
+				assert.Equal(t, tt.wantCode, errorCode(t, w))
+				assert.Nil(t, cookieFrom(w, refreshCookieName))
+				return
+			}
+			assert.Equal(t, "ticket-xyz", env.signIn.gotTicket)
+			assert.Contains(t, w.Body.String(), `"access_token":"acc"`)
+			assert.NotContains(t, w.Body.String(), `"ref"`, "refresh token only in the cookie")
+			require.NotNil(t, cookieFrom(w, refreshCookieName))
+			link := cookieFrom(w, linkCookieName)
+			require.NotNil(t, link)
+			assert.Less(t, link.MaxAge, 0, "link ticket cleared after use")
 		})
 	}
 }
@@ -179,19 +315,25 @@ func TestRefreshEndpoint(t *testing.T) {
 			env := newHandlerEnv(t)
 			env.sessions.refreshErr = tt.err
 			env.sessions.refreshPair = TokenPair{AccessToken: "acc2", RefreshToken: "new-token", RefreshExpiresAt: time.Now().Add(time.Hour)}
+			var cookies []*http.Cookie
+			if tt.cookie != nil {
+				cookies = []*http.Cookie{tt.cookie}
+			}
 
-			w := env.do(http.MethodPost, "/api/v1/auth/refresh", "", tt.cookie, "")
+			w := env.do(http.MethodPost, "/api/v1/auth/refresh", "", cookies, "")
 			assert.Equal(t, tt.wantStatus, w.Code)
 			if tt.wantCode != "" {
 				assert.Equal(t, tt.wantCode, errorCode(t, w))
 			}
 
-			c := refreshCookieFrom(t, w)
+			c := cookieFrom(w, refreshCookieName)
 			switch tt.wantCookie {
 			case "set":
 				require.NotNil(t, c)
 				assert.Equal(t, "new-token", c.Value)
 				assert.Equal(t, "old-token", env.sessions.gotRefresh)
+				assert.True(t, c.HttpOnly)
+				assert.Equal(t, refreshCookiePath, c.Path)
 			case "cleared":
 				require.NotNil(t, c)
 				assert.Equal(t, "", c.Value)
@@ -206,10 +348,10 @@ func TestRefreshEndpoint(t *testing.T) {
 func TestLogoutEndpoint(t *testing.T) {
 	env := newHandlerEnv(t)
 
-	w := env.do(http.MethodPost, "/api/v1/auth/logout", "", &http.Cookie{Name: refreshCookieName, Value: "tok"}, "")
+	w := env.do(http.MethodPost, "/api/v1/auth/logout", "", []*http.Cookie{{Name: refreshCookieName, Value: "tok"}}, "")
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []string{"tok"}, env.sessions.loggedOut)
-	c := refreshCookieFrom(t, w)
+	c := cookieFrom(w, refreshCookieName)
 	require.NotNil(t, c)
 	assert.Less(t, c.MaxAge, 0)
 
@@ -221,11 +363,10 @@ func TestLogoutEndpoint(t *testing.T) {
 func TestProtectedAuthEndpoints(t *testing.T) {
 	env := newHandlerEnv(t)
 	user := UserSummary{ID: uuid.New(), StudentID: "6610000001", Role: RoleAdmin}
-	env.auth.result.User = user
+	env.signIn.me = user
 	token, _, err := env.access.Issue(Principal{UserID: user.ID, Role: user.Role})
 	require.NoError(t, err)
 
-	// Without an access token both are rejected.
 	assert.Equal(t, http.StatusUnauthorized, env.do(http.MethodGet, "/api/v1/auth/me", "", nil, "").Code)
 	assert.Equal(t, http.StatusUnauthorized, env.do(http.MethodPost, "/api/v1/auth/logout-all", "", nil, "").Code)
 
@@ -236,74 +377,4 @@ func TestProtectedAuthEndpoints(t *testing.T) {
 	w = env.do(http.MethodPost, "/api/v1/auth/logout-all", "", nil, token)
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []uuid.UUID{user.ID}, env.sessions.revokedAll)
-}
-
-type fakeActivation struct {
-	requestErr  error
-	verifyErr   error
-	completeRes LoginResult
-	completeErr error
-}
-
-func (f *fakeActivation) Request(context.Context, string, string) error { return f.requestErr }
-func (f *fakeActivation) Verify(context.Context, string, string) (string, error) {
-	return "ticket-123", f.verifyErr
-}
-func (f *fakeActivation) Complete(context.Context, string, string) (LoginResult, error) {
-	return f.completeRes, f.completeErr
-}
-
-func TestActivationEndpoints(t *testing.T) {
-	tests := []struct {
-		name       string
-		path       string
-		body       string
-		setup      func(*fakeActivation)
-		wantStatus int
-		wantCode   string
-	}{
-		{"request accepted", "/api/v1/auth/activation/request", `{"student_id":"1","email":"a@ku.th"}`, nil, http.StatusAccepted, ""},
-		{"request bad email", "/api/v1/auth/activation/request", `{"student_id":"1","email":"a@gmail.com"}`,
-			func(f *fakeActivation) { f.requestErr = ErrInvalidEmail }, http.StatusBadRequest, "invalid_email"},
-		{"request not json", "/api/v1/auth/activation/request", `nope`, nil, http.StatusBadRequest, "invalid_request"},
-		{"verify ok", "/api/v1/auth/activation/verify", `{"student_id":"1","code":"123456"}`, nil, http.StatusOK, ""},
-		{"verify wrong code", "/api/v1/auth/activation/verify", `{"student_id":"1","code":"000000"}`,
-			func(f *fakeActivation) { f.verifyErr = ErrOTPInvalid }, http.StatusBadRequest, "invalid_code"},
-		{"complete weak password", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
-			func(f *fakeActivation) { f.completeErr = &WeakPasswordError{Reason: "too short"} }, http.StatusBadRequest, "weak_password"},
-		{"complete expired", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
-			func(f *fakeActivation) { f.completeErr = ErrTicketInvalid }, http.StatusBadRequest, "activation_expired"},
-		{"complete already activated", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
-			func(f *fakeActivation) { f.completeErr = ErrAlreadyActivated }, http.StatusConflict, "already_activated"},
-		{"complete email taken", "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"x"}`,
-			func(f *fakeActivation) { f.completeErr = ErrEmailTaken }, http.StatusConflict, "email_taken"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			env := newHandlerEnv(t)
-			if tt.setup != nil {
-				tt.setup(env.activation)
-			}
-			w := env.do(http.MethodPost, tt.path, tt.body, nil, "")
-			assert.Equal(t, tt.wantStatus, w.Code)
-			if tt.wantCode != "" {
-				assert.Equal(t, tt.wantCode, errorCode(t, w))
-			}
-		})
-	}
-}
-
-func TestActivationCompleteSignsIn(t *testing.T) {
-	env := newHandlerEnv(t)
-	env.activation.completeRes = LoginResult{
-		Tokens: TokenPair{AccessToken: "acc", RefreshToken: "ref", RefreshExpiresAt: time.Now().Add(time.Hour)},
-		User:   UserSummary{ID: uuid.New(), StudentID: "6610000010", Role: RoleMember},
-	}
-
-	w := env.do(http.MethodPost, "/api/v1/auth/activation/complete", `{"activation_token":"t","password":"a good long password"}`, nil, "")
-	require.Equal(t, http.StatusOK, w.Code)
-	c := refreshCookieFrom(t, w)
-	require.NotNil(t, c, "activation ends signed in, same as login")
-	assert.Equal(t, "ref", c.Value)
-	assert.Contains(t, w.Body.String(), `"access_token":"acc"`)
 }

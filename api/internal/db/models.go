@@ -116,16 +116,16 @@ type RefreshToken struct {
 }
 
 type User struct {
-	ID           uuid.UUID  `json:"id"`
-	StudentID    string     `json:"student_id"`
-	PasswordHash *string    `json:"password_hash"`
-	Name         string     `json:"name"`
-	Email        *string    `json:"email"`
-	Role         UserRole   `json:"role"`
-	Status       UserStatus `json:"status"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	Nickname     string     `json:"nickname"`
+	ID        uuid.UUID  `json:"id"`
+	StudentID string     `json:"student_id"`
+	Name      string     `json:"name"`
+	Email     *string    `json:"email"`
+	Role      UserRole   `json:"role"`
+	Status    UserStatus `json:"status"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	Nickname  string     `json:"nickname"`
+	GoogleSub *string    `json:"google_sub"`
 }
 
 type UserPart struct {

@@ -31,32 +31,26 @@ RETURNING id;
 DELETE FROM user_parts
 WHERE user_id = @user_id;
 
--- name: CountActivatedUsers :one
+-- name: CountLinkedUsers :one
+-- The importer refuses to run once anyone has signed in (linked a Google account).
 SELECT count(*) FROM users
-WHERE password_hash IS NOT NULL;
+WHERE google_sub IS NOT NULL;
 
 -- name: GetUserByID :one
 SELECT * FROM users
 WHERE id = @id;
 
--- name: UpdateUserPasswordHash :exec
-UPDATE users
-SET password_hash = @password_hash,
-    updated_at    = now()
-WHERE id = @id;
+-- name: GetUserByGoogleSub :one
+SELECT * FROM users
+WHERE google_sub = @google_sub;
 
--- name: EmailInUse :one
-SELECT EXISTS (
-    SELECT 1 FROM users WHERE lower(email) = lower(@email)
-);
-
--- name: ActivateUser :execrows
--- Guarded: only an ACTIVE account that has no password yet can be activated,
--- so a second activation (or one racing with an admin change) updates 0 rows.
+-- name: LinkGoogleAccount :execrows
+-- Guarded: only an ACTIVE member who has not linked yet can be claimed, so a
+-- second claim (or one racing with an admin change) updates 0 rows.
 UPDATE users
-SET email         = @email,
-    password_hash = @password_hash,
-    updated_at    = now()
-WHERE id = @id
-  AND password_hash IS NULL
+SET google_sub = @google_sub,
+    email      = @email,
+    updated_at = now()
+WHERE student_id = @student_id
+  AND google_sub IS NULL
   AND status = 'ACTIVE';

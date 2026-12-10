@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -181,7 +182,12 @@ func (h *Handler) googleLink(c *gin.Context) {
 	}
 
 	res, err := h.signIn.Link(c.Request.Context(), ticket, req.StudentID)
+	var tooMany *TooManyAttemptsError
 	switch {
+	case errors.As(err, &tooMany):
+		c.Header("Retry-After", strconv.Itoa(int((tooMany.RetryAfter+time.Second-1)/time.Second)))
+		httpx.Error(c, http.StatusTooManyRequests, "too_many_attempts", "too many tries; please wait and try again later, or contact a club manager")
+		return
 	case errors.Is(err, ErrLinkTicketInvalid):
 		h.clearCookie(c, linkCookieName, googleCookiePath, http.SameSiteStrictMode)
 		httpx.Error(c, http.StatusBadRequest, "link_expired", "this step has expired; sign in with Google again")

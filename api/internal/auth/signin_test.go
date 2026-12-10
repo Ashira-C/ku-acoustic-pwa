@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -69,6 +70,24 @@ func (f *fakeSignInStore) LinkGoogleAccount(_ context.Context, sid, sub, email s
 	return nil
 }
 
+// fakeLimiter allows `limit` attempts per key, or fails when err is set.
+type fakeLimiter struct {
+	counts map[string]int
+	limit  int
+	err    error
+}
+
+func (f *fakeLimiter) Allow(_ context.Context, key string, _ int, _ time.Duration) (bool, time.Duration, error) {
+	if f.err != nil {
+		return false, 0, f.err
+	}
+	f.counts[key]++
+	if f.counts[key] > f.limit {
+		return false, 30 * time.Minute, nil
+	}
+	return true, 0, nil
+}
+
 type fakeStarter struct{ started []Principal }
 
 func (f *fakeStarter) Start(_ context.Context, p Principal) (TokenPair, error) {
@@ -88,6 +107,7 @@ type signInEnv struct {
 	s       *SignIn
 	store   *fakeSignInStore
 	starter *fakeStarter
+	limiter *fakeLimiter
 }
 
 func newSignInEnv(t *testing.T) *signInEnv {
@@ -104,8 +124,9 @@ func newSignInEnv(t *testing.T) *signInEnv {
 		sidAlumni: mk(sidAlumni, RoleMember, false, "", ""),
 	}}
 	starter := &fakeStarter{}
-	s := NewSignIn(store, starter, testSecret, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	return &signInEnv{s: s, store: store, starter: starter}
+	limiter := &fakeLimiter{counts: map[string]int{}, limit: linkAttemptsPerHour}
+	s := NewSignIn(store, starter, limiter, testSecret, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return &signInEnv{s: s, store: store, starter: starter, limiter: limiter}
 }
 
 func kuIdentity(sub, email string) GoogleIdentity {
@@ -253,4 +274,38 @@ func TestLinkTicketValidation(t *testing.T) {
 
 	_, err = env.s.Link(ctx, "junk", sidFree)
 	assert.ErrorIs(t, err, ErrLinkTicketInvalid)
+}
+
+func TestLinkAttemptsAreLimitedPerGoogleAccount(t *testing.T) {
+	env := newSignInEnv(t)
+	ctx := context.Background()
+	guesser, err := env.s.tickets.issue(kuIdentity("google-sub-guesser", "g@ku.th"))
+	require.NoError(t, err)
+
+	// Guessing student IDs: every attempt counts, wrong or not.
+	for i := 0; i < linkAttemptsPerHour; i++ {
+		_, err := env.s.Link(ctx, guesser, "6699999999")
+		require.ErrorIs(t, err, ErrStudentNotFound)
+	}
+	_, err = env.s.Link(ctx, guesser, sidFree)
+	var tooMany *TooManyAttemptsError
+	require.ErrorAs(t, err, &tooMany, "blocked even with a valid student ID")
+	assert.Equal(t, 30*time.Minute, tooMany.RetryAfter)
+	assert.Empty(t, env.starter.started)
+
+	// Another Google account is not affected.
+	other, err := env.s.tickets.issue(kuIdentity(subNewUser, "new@ku.th"))
+	require.NoError(t, err)
+	_, err = env.s.Link(ctx, other, sidFree)
+	assert.NoError(t, err)
+}
+
+func TestLinkFailsOpenWhenLimiterIsDown(t *testing.T) {
+	env := newSignInEnv(t)
+	env.limiter.err = errors.New("redis down")
+	ticket, err := env.s.tickets.issue(kuIdentity(subNewUser, "new@ku.th"))
+	require.NoError(t, err)
+
+	_, err = env.s.Link(context.Background(), ticket, sidFree)
+	assert.NoError(t, err, "members can still sign in when Redis is unreachable")
 }

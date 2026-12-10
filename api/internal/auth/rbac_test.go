@@ -78,7 +78,7 @@ func TestCheckRoleChange(t *testing.T) {
 		{"admin appoints manager", A, U, M, true},
 		{"admin removes manager", A, M, U, true},
 		{"manager appoints manager", M, U, M, true},
-		{"manager cannot remove manager", M, M, U, false},
+		{"manager removes manager (committee handover)", M, M, U, true},
 		{"manager cannot make admin", M, M, A, false},
 		{"manager cannot make member admin", M, U, A, false},
 		{"manager cannot demote admin", M, A, M, false},

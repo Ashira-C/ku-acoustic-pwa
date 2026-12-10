@@ -19,6 +19,10 @@ const (
 	maxStudentIDLen     = 20
 	linkTicketTTL       = 10 * time.Minute
 	linkTicketAudience  = "google-link"
+
+	// Link attempts per Google account per hour. A real member needs one or
+	// two tries (a typo); guessing other people's student IDs needs many.
+	linkAttemptsPerHour = 10
 )
 
 var (
@@ -36,9 +40,17 @@ var (
 	ErrGoogleAccountTaken = errors.New("auth: Google account already linked to another member")
 
 	errUserNotFound = errors.New("auth: user not found")
+
 	errLinkNoRows   = errors.New("auth: no linkable row updated")
 	errLinkConflict = errors.New("auth: google_sub or email unique violation")
 )
+
+// TooManyAttemptsError: the Google account used up its link attempts for now.
+type TooManyAttemptsError struct{ RetryAfter time.Duration }
+
+func (e *TooManyAttemptsError) Error() string {
+	return fmt.Sprintf("auth: too many link attempts, retry after %s", e.RetryAfter)
+}
 
 // UserSummary is the public view of the signed-in user, sent to the frontend.
 type UserSummary struct {
@@ -71,6 +83,11 @@ type signInStore interface {
 	LinkGoogleAccount(ctx context.Context, studentID, sub, email string) error
 }
 
+// attemptLimiter is satisfied by ratelimit.Limiter.
+type attemptLimiter interface {
+	Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error)
+}
+
 type sessionStarter interface {
 	Start(ctx context.Context, p Principal) (TokenPair, error)
 }
@@ -88,12 +105,13 @@ type SignInOutcome struct {
 type SignIn struct {
 	users    signInStore
 	sessions sessionStarter
+	limiter  attemptLimiter
 	tickets  *linkTickets
 	logger   *slog.Logger
 }
 
-func NewSignIn(users signInStore, sessions sessionStarter, appSecret string, logger *slog.Logger) *SignIn {
-	return &SignIn{users: users, sessions: sessions, tickets: newLinkTickets(appSecret), logger: logger}
+func NewSignIn(users signInStore, sessions sessionStarter, limiter attemptLimiter, appSecret string, logger *slog.Logger) *SignIn {
+	return &SignIn{users: users, sessions: sessions, limiter: limiter, tickets: newLinkTickets(appSecret), logger: logger}
 }
 
 // isKUIdentity requires all three: Google says the email is verified, the
@@ -141,6 +159,19 @@ func (s *SignIn) Link(ctx context.Context, ticket, studentID string) (LoginResul
 	id, err := s.tickets.verify(ticket)
 	if err != nil {
 		return LoginResult{}, ErrLinkTicketInvalid
+	}
+
+	// Limit per Google account, not per IP: the account is verified by Google
+	// and cannot be faked, while the client IP behind Vercel + Render can be.
+	allowed, retry, err := s.limiter.Allow(ctx, "link:"+id.Subject, linkAttemptsPerHour, time.Hour)
+	switch {
+	case err != nil:
+		// Fail open: if Redis is down, members can still sign in. The SQL guard
+		// (only unlinked rows) still applies; only the guessing limit is lost.
+		s.logger.WarnContext(ctx, "link rate limiter unavailable, allowing attempt", slog.String("err", err.Error()))
+	case !allowed:
+		s.logger.WarnContext(ctx, "link attempts limited", slog.String("email", id.Email))
+		return LoginResult{}, &TooManyAttemptsError{RetryAfter: retry}
 	}
 
 	studentID = strings.TrimSpace(studentID)

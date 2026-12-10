@@ -260,6 +260,7 @@ func TestGoogleLink(t *testing.T) {
 		{"already linked", ticket, `{"student_id":"1"}`, ErrStudentAlreadyLinked, http.StatusConflict, "student_already_linked"},
 		{"google account taken", ticket, `{"student_id":"1"}`, ErrGoogleAccountTaken, http.StatusConflict, "google_account_taken"},
 		{"inactive", ticket, `{"student_id":"1"}`, ErrAccountInactive, http.StatusForbidden, "account_inactive"},
+		{"too many attempts", ticket, `{"student_id":"1"}`, &TooManyAttemptsError{RetryAfter: 90 * time.Second}, http.StatusTooManyRequests, "too_many_attempts"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -377,4 +378,15 @@ func TestProtectedAuthEndpoints(t *testing.T) {
 	w = env.do(http.MethodPost, "/api/v1/auth/logout-all", "", nil, token)
 	assert.Equal(t, http.StatusNoContent, w.Code)
 	assert.Equal(t, []uuid.UUID{user.ID}, env.sessions.revokedAll)
+}
+
+func TestGoogleLinkTooManyAttemptsSetsRetryAfter(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.signIn.linkErr = &TooManyAttemptsError{RetryAfter: 1500 * time.Millisecond}
+
+	w := env.do(http.MethodPost, "/api/v1/auth/google/link", `{"student_id":"1"}`,
+		[]*http.Cookie{{Name: linkCookieName, Value: "t"}}, "")
+
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "2", w.Header().Get("Retry-After"), "rounded up to whole seconds")
 }

@@ -50,9 +50,9 @@ func RequireRole(min Role) gin.HandlerFunc {
 // the same rules:
 //
 //   - granting or removing ADMIN: only an ADMIN
-//   - MEMBER → MANAGER (appoint): a MANAGER or ADMIN
-//   - MANAGER → MEMBER (remove a manager): only an ADMIN, so managers cannot
-//     remove each other
+//   - MEMBER → MANAGER (appoint) and MANAGER → MEMBER (remove): a MANAGER or
+//     ADMIN, so the outgoing committee can hand over to the next one
+//     (appoint the new team, then step down) without needing the admin
 //
 // "Never leave zero admins" needs a count from the database, so the caller
 // checks it inside the same transaction as the update.
@@ -67,12 +67,8 @@ func CheckRoleChange(actor, from, to Role) error {
 		if actor == RoleAdmin {
 			return nil
 		}
-	case from == RoleMember && to == RoleManager:
+	case (from == RoleMember && to == RoleManager) || (from == RoleManager && to == RoleMember):
 		if actor.AtLeast(RoleManager) {
-			return nil
-		}
-	case from == RoleManager && to == RoleMember:
-		if actor == RoleAdmin {
 			return nil
 		}
 	}

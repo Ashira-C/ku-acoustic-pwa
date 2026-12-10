@@ -17,6 +17,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/ratelimit"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
@@ -73,7 +74,7 @@ func run() error {
 		ClientSecret: cfg.GoogleClientSecret,
 		RedirectURL:  cfg.GoogleRedirectURL,
 	})
-	signIn := auth.NewSignIn(authRepo, sessions, cfg.JWTSecret, logger)
+	signIn := auth.NewSignIn(authRepo, sessions, ratelimit.New(rdb), cfg.JWTSecret, logger)
 	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
 	userHandler := user.NewHandler(user.NewService(user.NewRepository(queries), sessions, logger), logger)

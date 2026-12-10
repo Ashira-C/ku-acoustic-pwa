@@ -210,6 +210,23 @@ func (q *Queries) ListParts(ctx context.Context) ([]Part, error) {
 	return items, nil
 }
 
+const unlinkGoogleAccount = `-- name: UnlinkGoogleAccount :execrows
+UPDATE users
+SET google_sub = NULL,
+    email      = NULL,
+    updated_at = now()
+WHERE id = $1
+`
+
+// Admin action: the member signs in with Google and links again afterwards.
+func (q *Queries) UnlinkGoogleAccount(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, unlinkGoogleAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertImportedUser = `-- name: UpsertImportedUser :one
 INSERT INTO users (student_id, name, nickname, role)
 VALUES ($1, $2, $3, $4)

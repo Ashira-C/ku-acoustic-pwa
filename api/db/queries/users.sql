@@ -54,3 +54,11 @@ SET google_sub = @google_sub,
 WHERE student_id = @student_id
   AND google_sub IS NULL
   AND status = 'ACTIVE';
+
+-- name: UnlinkGoogleAccount :execrows
+-- Admin action: the member signs in with Google and links again afterwards.
+UPDATE users
+SET google_sub = NULL,
+    email      = NULL,
+    updated_at = now()
+WHERE id = @id;

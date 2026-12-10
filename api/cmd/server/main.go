@@ -18,6 +18,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
 
 func main() {
@@ -75,6 +76,8 @@ func run() error {
 	signIn := auth.NewSignIn(authRepo, sessions, cfg.JWTSecret, logger)
 	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
+	userHandler := user.NewHandler(user.NewService(user.NewRepository(queries), sessions, logger), logger)
+
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
 		"redis": func(ctx context.Context) error {
@@ -87,6 +90,7 @@ func run() error {
 		Health: healthHandler,
 		Parts:  partHandler,
 		Auth:   authHandler,
+		Users:  userHandler,
 
 		RequireAuth: auth.RequireAuth(accessTokens),
 	})

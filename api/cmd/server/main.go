@@ -77,7 +77,7 @@ func run() error {
 	signIn := auth.NewSignIn(authRepo, sessions, ratelimit.New(rdb), cfg.JWTSecret, logger)
 	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
-	userHandler := user.NewHandler(user.NewService(user.NewRepository(queries), sessions, logger), logger)
+	userHandler := user.NewHandler(user.NewService(user.NewRepository(pool, queries), sessions, logger), logger)
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,

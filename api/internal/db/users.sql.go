@@ -210,6 +210,172 @@ func (q *Queries) ListParts(ctx context.Context) ([]Part, error) {
 	return items, nil
 }
 
+const listUserParts = `-- name: ListUserParts :many
+SELECT up.user_id, p.id AS part_id, p.name AS part_name
+FROM user_parts up
+JOIN parts p ON p.id = up.part_id
+WHERE up.user_id = ANY($1::uuid[])
+ORDER BY up.user_id, p.display_order
+`
+
+type ListUserPartsRow struct {
+	UserID   uuid.UUID `json:"user_id"`
+	PartID   uuid.UUID `json:"part_id"`
+	PartName string    `json:"part_name"`
+}
+
+// Parts of the given members, in the club's display order.
+func (q *Queries) ListUserParts(ctx context.Context, userIds []uuid.UUID) ([]ListUserPartsRow, error) {
+	rows, err := q.db.Query(ctx, listUserParts, userIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserPartsRow{}
+	for rows.Next() {
+		var i ListUserPartsRow
+		if err := rows.Scan(&i.UserID, &i.PartID, &i.PartName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub FROM users
+WHERE $1::user_status IS NULL
+   OR status = $1::user_status
+ORDER BY student_id
+`
+
+// Member management list. NULL status = every member. The club has a few
+// hundred members, so the whole list is returned without paging.
+func (q *Queries) ListUsers(ctx context.Context, status *UserStatus) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsers, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.StudentID,
+			&i.Name,
+			&i.Email,
+			&i.Role,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Nickname,
+			&i.GoogleSub,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveAdmins = `-- name: LockActiveAdmins :many
+SELECT id FROM users
+WHERE role = 'ADMIN'
+  AND status = 'ACTIVE'
+ORDER BY id
+FOR UPDATE
+`
+
+// Locks every active admin row. Two admins demoting each other at the same
+// time wait for each other here, so the second one sees the first change
+// and the "never leave zero admins" check cannot be raced.
+func (q *Queries) LockActiveAdmins(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockActiveAdmins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserByID = `-- name: LockUserByID :one
+SELECT id, student_id, name, email, role, status, created_at, updated_at, nickname, google_sub FROM users
+WHERE id = $1
+FOR UPDATE
+`
+
+// Locks the row until the transaction ends, so two managers editing the
+// same member are applied one after the other.
+func (q *Queries) LockUserByID(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRow(ctx, lockUserByID, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.StudentID,
+		&i.Name,
+		&i.Email,
+		&i.Role,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Nickname,
+		&i.GoogleSub,
+	)
+	return i, err
+}
+
+const setUserRole = `-- name: SetUserRole :exec
+UPDATE users
+SET role       = $1,
+    updated_at = now()
+WHERE id = $2
+`
+
+type SetUserRoleParams struct {
+	Role UserRole  `json:"role"`
+	ID   uuid.UUID `json:"id"`
+}
+
+func (q *Queries) SetUserRole(ctx context.Context, arg SetUserRoleParams) error {
+	_, err := q.db.Exec(ctx, setUserRole, arg.Role, arg.ID)
+	return err
+}
+
+const setUserStatus = `-- name: SetUserStatus :exec
+UPDATE users
+SET status     = $1,
+    updated_at = now()
+WHERE id = $2
+`
+
+type SetUserStatusParams struct {
+	Status UserStatus `json:"status"`
+	ID     uuid.UUID  `json:"id"`
+}
+
+func (q *Queries) SetUserStatus(ctx context.Context, arg SetUserStatusParams) error {
+	_, err := q.db.Exec(ctx, setUserStatus, arg.Status, arg.ID)
+	return err
+}
+
 const unlinkGoogleAccount = `-- name: UnlinkGoogleAccount :execrows
 UPDATE users
 SET google_sub = NULL,
@@ -221,6 +387,38 @@ WHERE id = $1
 // Admin action: the member signs in with Google and links again afterwards.
 func (q *Queries) UnlinkGoogleAccount(ctx context.Context, id uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, unlinkGoogleAccount, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :execrows
+UPDATE users
+SET student_id = $1,
+    name       = $2,
+    nickname   = $3,
+    updated_at = now()
+WHERE id = $4
+  AND (student_id = $1 OR google_sub IS NULL)
+`
+
+type UpdateUserProfileParams struct {
+	StudentID string    `json:"student_id"`
+	Name      string    `json:"name"`
+	Nickname  string    `json:"nickname"`
+	ID        uuid.UUID `json:"id"`
+}
+
+// The student ID can change only while no Google account is linked: after
+// linking, the student ID is how the member proved who they are.
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateUserProfile,
+		arg.StudentID,
+		arg.Name,
+		arg.Nickname,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

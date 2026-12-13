@@ -155,6 +155,13 @@ type Event struct {
 	UpdatedAt          time.Time   `json:"updated_at"`
 }
 
+type EventSignup struct {
+	EventID    uuid.UUID `json:"event_id"`
+	UserID     uuid.UUID `json:"user_id"`
+	PartID     uuid.UUID `json:"part_id"`
+	SignedUpAt time.Time `json:"signed_up_at"`
+}
+
 type Part struct {
 	ID           uuid.UUID `json:"id"`
 	Name         string    `json:"name"`

@@ -121,6 +121,10 @@ func (t txRepository) SetStatus(ctx context.Context, id uuid.UUID, status Status
 	return nil
 }
 
+// FromRow converts an events row. The signup package reads events inside its
+// own transaction (share lock) and uses this to get the same Event.
+func FromRow(row db.Event) Event { return toEvent(row) }
+
 func toEvent(row db.Event) Event {
 	e := Event{
 		ID:                 row.ID,

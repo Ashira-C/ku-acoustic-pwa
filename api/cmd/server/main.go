@@ -20,6 +20,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/ratelimit"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/signup"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
 
@@ -79,7 +80,9 @@ func run() error {
 	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
 
 	userHandler := user.NewHandler(user.NewService(user.NewRepository(pool, queries), sessions, logger), logger)
-	eventHandler := event.NewHandler(event.NewService(event.NewRepository(pool, queries), logger), logger)
+	eventService := event.NewService(event.NewRepository(pool, queries), logger)
+	eventHandler := event.NewHandler(eventService, logger)
+	signupHandler := signup.NewHandler(signup.NewService(signup.NewRepository(pool, queries), eventService, logger), logger)
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
@@ -89,12 +92,13 @@ func run() error {
 	})
 
 	router := server.NewRouter(server.Deps{
-		Logger: logger,
-		Health: healthHandler,
-		Parts:  partHandler,
-		Auth:   authHandler,
-		Users:  userHandler,
-		Events: eventHandler,
+		Logger:  logger,
+		Health:  healthHandler,
+		Parts:   partHandler,
+		Auth:    authHandler,
+		Users:   userHandler,
+		Events:  eventHandler,
+		Signups: signupHandler,
 
 		RequireAuth: auth.RequireAuth(accessTokens),
 	})

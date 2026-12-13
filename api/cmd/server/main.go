@@ -11,12 +11,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/ratelimit"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
 
 func main() {
@@ -55,6 +58,27 @@ func run() error {
 	queries := db.New(pool)
 	partHandler := part.NewHandler(part.NewService(part.NewRepository(queries)), logger)
 
+	// Auth: Google proves who the member is (@ku.th); sessions are our own
+	// (JWT access token + rotating refresh token stored in Postgres).
+	accessTokens, err := auth.NewAccessTokens(cfg.JWTSecret, cfg.AccessTokenTTL)
+	if err != nil {
+		return err
+	}
+	authRepo := auth.NewRepository(pool, queries)
+	sessions := auth.NewSessions(authRepo, authRepo, accessTokens, auth.SessionConfig{
+		RefreshTTL: cfg.RefreshTokenTTL,
+		ReuseGrace: 10 * time.Second,
+	})
+	google := auth.NewGoogleProvider(ctx, auth.GoogleConfig{
+		ClientID:     cfg.GoogleClientID,
+		ClientSecret: cfg.GoogleClientSecret,
+		RedirectURL:  cfg.GoogleRedirectURL,
+	})
+	signIn := auth.NewSignIn(authRepo, sessions, ratelimit.New(rdb), cfg.JWTSecret, logger)
+	authHandler := auth.NewHandler(google, signIn, sessions, auth.CookieConfig{Secure: cfg.CookieSecure}, logger)
+
+	userHandler := user.NewHandler(user.NewService(user.NewRepository(pool, queries), sessions, logger), logger)
+
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
 		"redis": func(ctx context.Context) error {
@@ -66,6 +90,10 @@ func run() error {
 		Logger: logger,
 		Health: healthHandler,
 		Parts:  partHandler,
+		Auth:   authHandler,
+		Users:  userHandler,
+
+		RequireAuth: auth.RequireAuth(accessTokens),
 	})
 
 	srv := &http.Server{

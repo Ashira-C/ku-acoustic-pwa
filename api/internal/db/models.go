@@ -12,6 +12,48 @@ import (
 	"github.com/google/uuid"
 )
 
+type EventStatus string
+
+const (
+	EventStatusACTIVE    EventStatus = "ACTIVE"
+	EventStatusCANCELLED EventStatus = "CANCELLED"
+)
+
+func (e *EventStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = EventStatus(s)
+	case string:
+		*e = EventStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for EventStatus: %T", src)
+	}
+	return nil
+}
+
+type NullEventStatus struct {
+	EventStatus EventStatus `json:"event_status"`
+	Valid       bool        `json:"valid"` // Valid is true if EventStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullEventStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.EventStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.EventStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullEventStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.EventStatus), nil
+}
+
 type UserRole string
 
 const (
@@ -96,6 +138,21 @@ func (ns NullUserStatus) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.UserStatus), nil
+}
+
+type Event struct {
+	ID                 uuid.UUID   `json:"id"`
+	Title              string      `json:"title"`
+	Description        string      `json:"description"`
+	Location           *string     `json:"location"`
+	RehearsalStartDate time.Time   `json:"rehearsal_start_date"`
+	DressRehearsalDate *time.Time  `json:"dress_rehearsal_date"`
+	PerformanceDate    time.Time   `json:"performance_date"`
+	SignupDeadline     time.Time   `json:"signup_deadline"`
+	Status             EventStatus `json:"status"`
+	CancelledAt        *time.Time  `json:"cancelled_at"`
+	CreatedAt          time.Time   `json:"created_at"`
+	UpdatedAt          time.Time   `json:"updated_at"`
 }
 
 type Part struct {

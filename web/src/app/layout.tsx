@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Sans_Thai } from "next/font/google";
+import { IBM_Plex_Sans_Thai, Geist } from "next/font/google";
 import "./globals.css";
+import { cn } from "@/lib/utils";
+
+const geist = Geist({subsets:['latin'],variable:'--font-sans'});
+
 
 // Covers Thai and Latin. The font files are downloaded at build time and
 // served from this app, so visitors never request Google Fonts.
@@ -17,7 +21,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="th" className={`${plexThai.variable} h-full antialiased`}>
+    <html lang="th" className={cn("h-full", "antialiased", plexThai.variable, "font-sans", geist.variable)}>
       <body className="flex min-h-full flex-col">{children}</body>
     </html>
   );

@@ -65,7 +65,7 @@ export function unlinkGoogle(id: string): Promise<void> {
 /** Thai labels shared by the members pages. */
 export const roleLabels: Record<Role, string> = {
   MEMBER: "สมาชิก",
-  MANAGER: "กรรมการ",
+  MANAGER: "ทีมบริหาร",
   ADMIN: "แอดมิน",
 };
 
@@ -89,7 +89,7 @@ export function memberErrorMessage(code: string, apiMessage: string): string {
     case "last_admin":
       return "ต้องมีแอดมินที่ใช้งานอยู่อย่างน้อย 1 คน";
     case "cannot_change_own_status":
-      return "เปลี่ยนสถานะของตัวเองไม่ได้ ให้กรรมการคนอื่นทำแทน";
+      return "เปลี่ยนสถานะของตัวเองไม่ได้ ให้ทีมบริหารคนอื่นทำแทน";
     case "cannot_unlink_self":
       return "ยกเลิกการผูกบัญชี Google ของตัวเองไม่ได้";
     case "forbidden":

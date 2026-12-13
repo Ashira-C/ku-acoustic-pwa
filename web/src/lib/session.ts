@@ -158,3 +158,13 @@ export async function signOutEverywhere(): Promise<void> {
   await authRequest("/auth/logout-all", { method: "POST" });
   clearSession();
 }
+
+const roleRank: Record<Role, number> = { MEMBER: 1, MANAGER: 2, ADMIN: 3 };
+
+/**
+ * Whether role includes every permission of min (ADMIN ⊇ MANAGER ⊇ MEMBER).
+ * Only for showing or hiding UI: the API checks every action again.
+ */
+export function hasRole(role: Role, min: Role): boolean {
+  return roleRank[role] >= roleRank[min];
+}

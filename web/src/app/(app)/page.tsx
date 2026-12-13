@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
-
-const roleLabels = { MEMBER: "สมาชิก", MANAGER: "กรรมการ", ADMIN: "แอดมิน" } as const;
+import { Button } from "@/components/ui/button";
+import { roleLabels } from "@/lib/members";
+import { hasRole } from "@/lib/session";
 
 // Placeholder home page until the dashboard is built (Phase 3+).
 export default function HomePage() {
@@ -31,6 +33,12 @@ export default function HomePage() {
           {user.name} · {user.student_id} · {roleLabels[user.role]}
         </p>
       </header>
+
+      {hasRole(user.role, "MANAGER") && (
+        <Button asChild size="lg">
+          <Link href="/members">จัดการสมาชิก</Link>
+        </Button>
+      )}
 
       <div className="flex flex-col gap-2">
         <button

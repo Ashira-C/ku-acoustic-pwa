@@ -8,7 +8,7 @@ const errorMessages: Record<string, string> = {
   google_cancelled: "ยกเลิกการเข้าสู่ระบบด้วย Google แล้ว",
   google_failed: "เข้าสู่ระบบด้วย Google ไม่สำเร็จ ลองอีกครั้ง",
   not_ku_account: "ต้องใช้บัญชี @ku.th ของมหาวิทยาลัยเท่านั้น",
-  account_inactive: "บัญชีสมาชิกนี้ไม่ได้ใช้งานแล้ว ติดต่อกรรมการชมรม",
+  account_inactive: "บัญชีสมาชิกนี้ไม่ได้ใช้งานแล้ว ติดต่อทีมบริหารชมรม",
   server_error: "ระบบขัดข้อง ลองอีกครั้งในอีกสักครู่",
   session_expired: "หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง",
 };

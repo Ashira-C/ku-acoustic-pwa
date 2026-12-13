@@ -15,16 +15,16 @@ function messageFor(err: unknown): string {
   }
   switch (err.code) {
     case "student_not_found":
-      return "ไม่พบรหัสนิสิตนี้ในรายชื่อสมาชิกชมรม ตรวจรหัสอีกครั้ง หรือติดต่อกรรมการชมรม";
+      return "ไม่พบรหัสนิสิตนี้ในรายชื่อสมาชิกชมรม ตรวจรหัสอีกครั้ง หรือติดต่อทีมบริหารชมรม";
     case "student_already_linked":
       return "รหัสนิสิตนี้ผูกกับบัญชี Google อื่นแล้ว ถ้าเป็นรหัสของคุณ ติดต่อแอดมิน";
     case "google_account_taken":
       return "บัญชี Google นี้ผูกกับสมาชิกคนอื่นแล้ว";
     case "account_inactive":
-      return "บัญชีสมาชิกนี้ไม่ได้ใช้งานแล้ว ติดต่อกรรมการชมรม";
+      return "บัญชีสมาชิกนี้ไม่ได้ใช้งานแล้ว ติดต่อทีมบริหารชมรม";
     case "too_many_attempts": {
       const minutes = Math.ceil((err.retryAfterSeconds ?? 3600) / 60);
-      return `กรอกผิดหลายครั้งเกินไป ลองใหม่ในอีก ${minutes} นาที หรือติดต่อกรรมการชมรม`;
+      return `กรอกผิดหลายครั้งเกินไป ลองใหม่ในอีก ${minutes} นาที หรือติดต่อทีมบริหารชมรม`;
     }
     case "network_error":
       return "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง";

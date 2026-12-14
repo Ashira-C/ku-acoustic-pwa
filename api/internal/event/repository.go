@@ -137,6 +137,10 @@ func toEvent(row db.Event) Event {
 		SignupDeadline: row.SignupDeadline.In(Bangkok),
 		Status:         Status(row.Status),
 	}
+	if row.SongsPublishedAt != nil {
+		t := row.SongsPublishedAt.In(Bangkok)
+		e.SongsPublishedAt = &t
+	}
 	if row.DressRehearsalDate != nil {
 		d := DateFromDB(*row.DressRehearsalDate)
 		e.DressRehearsalDate = &d

@@ -14,7 +14,9 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 )
 
-const foreignKeyViolation = "23503" // event_signups.part_id → parts
+// Inserting: event_signups.part_id → parts. Deleting: song_assignments →
+// event_signups (RESTRICT), i.e. the member still plays that part in a song.
+const foreignKeyViolation = "23503"
 
 // Repository is the only layer of this package that talks to sqlc.
 type Repository struct {
@@ -124,6 +126,9 @@ func (t txRepository) ReplaceParts(ctx context.Context, eventID, userID uuid.UUI
 	err := t.q.DeleteEventSignupsExcept(ctx, db.DeleteEventSignupsExceptParams{
 		EventID: eventID, UserID: userID, KeepPartIds: partIDs,
 	})
+	if isPgError(err, foreignKeyViolation) {
+		return ErrAssignedToSong
+	}
 	if err != nil {
 		return fmt.Errorf("remove old parts: %w", err)
 	}
@@ -141,6 +146,9 @@ func (t txRepository) ReplaceParts(ctx context.Context, eventID, userID uuid.UUI
 
 func (t txRepository) Withdraw(ctx context.Context, eventID, userID uuid.UUID) error {
 	err := t.q.DeleteEventSignups(ctx, db.DeleteEventSignupsParams{EventID: eventID, UserID: userID})
+	if isPgError(err, foreignKeyViolation) {
+		return ErrAssignedToSong
+	}
 	if err != nil {
 		return fmt.Errorf("withdraw: %w", err)
 	}

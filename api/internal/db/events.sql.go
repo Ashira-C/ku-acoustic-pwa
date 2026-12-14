@@ -23,7 +23,7 @@ VALUES (
     $4, $5, $6,
     $7
 )
-RETURNING id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at
+RETURNING id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at
 `
 
 type CreateEventParams struct {
@@ -60,12 +60,13 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		&i.CancelledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SongsPublishedAt,
 	)
 	return i, err
 }
 
 const getEventByID = `-- name: GetEventByID :one
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
 WHERE id = $1
 `
 
@@ -85,12 +86,13 @@ func (q *Queries) GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 		&i.CancelledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SongsPublishedAt,
 	)
 	return i, err
 }
 
 const listEventsByStatus = `-- name: ListEventsByStatus :many
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
 WHERE status = $1
 ORDER BY performance_date DESC, created_at DESC
 `
@@ -119,6 +121,7 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, status EventStatus) ([
 			&i.CancelledAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SongsPublishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -131,7 +134,7 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, status EventStatus) ([
 }
 
 const lockEventByID = `-- name: LockEventByID :one
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
 WHERE id = $1
 FOR UPDATE
 `
@@ -154,6 +157,7 @@ func (q *Queries) LockEventByID(ctx context.Context, id uuid.UUID) (Event, error
 		&i.CancelledAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SongsPublishedAt,
 	)
 	return i, err
 }

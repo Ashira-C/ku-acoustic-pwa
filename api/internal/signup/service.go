@@ -12,6 +12,8 @@
 //     (e.g. a guitarist helping on percussion for this event)
 //   - nobody changes sign-ups of a cancelled event
 //   - sign-ups stay when a member leaves the club or loses a part
+//   - a sign-up (or one of its parts) cannot be removed while the member plays
+//     that part in a song of the event (Phase 4)
 package signup
 
 import (
@@ -36,6 +38,10 @@ var (
 	// ErrMemberInactive: INACTIVE and ALUMNI members do not take part in new
 	// sign-ups (their old sign-ups stay).
 	ErrMemberInactive = errors.New("signup: member is not active")
+	// ErrAssignedToSong: the member still plays that part in one of the
+	// event's songs; the management team takes them off the song first
+	// (song_assignments has a RESTRICT foreign key to event_signups).
+	ErrAssignedToSong = errors.New("signup: member is assigned to a song in that part")
 )
 
 // store is defined here, by the consumer, so tests can pass a fake.
@@ -55,8 +61,11 @@ type txStore interface {
 	LockMember(ctx context.Context, id uuid.UUID) (Member, error)
 	SignedUpParts(ctx context.Context, eventID, userID uuid.UUID) ([]uuid.UUID, error)
 	// ReplaceParts makes partIDs the member's sign-ups for the event, keeping
-	// signed_up_at of parts that stay (ErrUnknownPart if a part does not exist).
+	// signed_up_at of parts that stay (ErrUnknownPart if a part does not exist,
+	// ErrAssignedToSong if a removed part is played in a song).
 	ReplaceParts(ctx context.Context, eventID, userID uuid.UUID, partIDs []uuid.UUID) error
+	// Withdraw removes all of the member's sign-ups for the event
+	// (ErrAssignedToSong if they play in one of its songs).
 	Withdraw(ctx context.Context, eventID, userID uuid.UUID) error
 }
 

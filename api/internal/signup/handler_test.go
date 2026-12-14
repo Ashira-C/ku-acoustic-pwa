@@ -191,6 +191,7 @@ func TestErrorCodes(t *testing.T) {
 		{ErrSignupClosed, http.StatusConflict, "signup_closed"},
 		{ErrMemberInactive, http.StatusConflict, "member_inactive"},
 		{ErrNoParts, http.StatusConflict, "no_parts"},
+		{ErrAssignedToSong, http.StatusConflict, "assigned_to_song"},
 		{ErrUnknownPart, http.StatusBadRequest, "unknown_part"},
 		{assert.AnError, http.StatusInternalServerError, "internal_error"},
 	}

@@ -153,6 +153,7 @@ type Event struct {
 	CancelledAt        *time.Time  `json:"cancelled_at"`
 	CreatedAt          time.Time   `json:"created_at"`
 	UpdatedAt          time.Time   `json:"updated_at"`
+	SongsPublishedAt   *time.Time  `json:"songs_published_at"`
 }
 
 type EventSignup struct {
@@ -177,6 +178,23 @@ type RefreshToken struct {
 	RotatedAt *time.Time `json:"rotated_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+type Song struct {
+	ID        uuid.UUID `json:"id"`
+	EventID   uuid.UUID `json:"event_id"`
+	Title     string    `json:"title"`
+	Artist    *string   `json:"artist"`
+	Important bool      `json:"important"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type SongAssignment struct {
+	SongID  uuid.UUID `json:"song_id"`
+	EventID uuid.UUID `json:"event_id"`
+	UserID  uuid.UUID `json:"user_id"`
+	PartID  uuid.UUID `json:"part_id"`
 }
 
 type User struct {

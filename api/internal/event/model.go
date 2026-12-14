@@ -71,6 +71,9 @@ type Event struct {
 	PerformanceDate    Date      `json:"performance_date"`
 	SignupDeadline     time.Time `json:"signup_deadline"`
 	Status             Status    `json:"status"`
+	// SongsPublishedAt is when the song list was announced to members (nil:
+	// not yet; only the management team sees the songs). Set by package song.
+	SongsPublishedAt *time.Time `json:"songs_published_at"`
 	// SignupOpen is worked out by the service at response time.
 	SignupOpen bool `json:"signup_open"`
 }

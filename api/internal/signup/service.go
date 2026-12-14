@@ -4,11 +4,12 @@
 //
 // Rules (decided 2026-12-13):
 //   - every signed-in member sees the list of an event they can see
-//   - a member signs up, changes parts or withdraws only while sign-up is open,
-//     and only with parts from their profile (a part they already signed up
-//     for may be kept after it leaves the profile)
-//   - MANAGER and ADMIN add, change or remove anyone's sign-up at any time,
-//     with any part (e.g. a guitarist helping on percussion)
+//   - members never choose parts: a member's parts are set by the management
+//     team in their profile, and signing up copies those parts
+//   - a member signs up or withdraws only while sign-up is open
+//   - MANAGER and ADMIN add, change or remove anyone's sign-up at any time;
+//     by default with the member's profile parts, or with any parts they pick
+//     (e.g. a guitarist helping on percussion for this event)
 //   - nobody changes sign-ups of a cancelled event
 //   - sign-ups stay when a member leaves the club or loses a part
 package signup
@@ -26,10 +27,12 @@ import (
 )
 
 var (
-	ErrSignupClosed     = errors.New("signup: sign-up is closed")
-	ErrPartNotInProfile = errors.New("signup: part is not in the member's profile")
-	ErrUnknownPart      = errors.New("signup: unknown part")
-	ErrMemberNotFound   = errors.New("signup: member not found")
+	ErrSignupClosed = errors.New("signup: sign-up is closed")
+	// ErrNoParts: a member without parts in their profile cannot be listed
+	// under any part; the management team adds the part first.
+	ErrNoParts        = errors.New("signup: member has no parts in their profile")
+	ErrUnknownPart    = errors.New("signup: unknown part")
+	ErrMemberNotFound = errors.New("signup: member not found")
 	// ErrMemberInactive: INACTIVE and ALUMNI members do not take part in new
 	// sign-ups (their old sign-ups stay).
 	ErrMemberInactive = errors.New("signup: member is not active")
@@ -112,13 +115,12 @@ func checkEvent(actor auth.Principal, e event.Event) error {
 	return event.ErrNotFound
 }
 
-// SignUp sets the caller's own parts for the event (sign up, or change parts).
-func (s *Service) SignUp(ctx context.Context, actor auth.Principal, eventID uuid.UUID, partIDs []uuid.UUID) (List, error) {
-	partIDs, err := cleanPartIDs(partIDs)
-	if err != nil {
-		return List{}, err
-	}
-	err = s.store.InTx(ctx, func(tx txStore) error {
+// SignUp puts the caller's name down with the parts in their profile. Signing
+// up again does nothing (it never undoes parts the management team set), so a
+// retried request is safe.
+func (s *Service) SignUp(ctx context.Context, actor auth.Principal, eventID uuid.UUID) (List, error) {
+	var parts []uuid.UUID
+	err := s.store.InTx(ctx, func(tx txStore) error {
 		e, err := tx.LockEvent(ctx, eventID)
 		if err != nil {
 			return err
@@ -143,28 +145,25 @@ func (s *Service) SignUp(ctx context.Context, actor auth.Principal, eventID uuid
 		if err != nil {
 			return err
 		}
-		allowed := make(map[uuid.UUID]bool, len(m.PartIDs)+len(current))
-		for _, id := range m.PartIDs {
-			allowed[id] = true
+		if len(current) > 0 {
+			return nil // already signed up
 		}
-		for _, id := range current {
-			allowed[id] = true
+		if len(m.PartIDs) == 0 {
+			return ErrNoParts
 		}
-		for _, id := range partIDs {
-			if !allowed[id] {
-				return ErrPartNotInProfile
-			}
-		}
-		return tx.ReplaceParts(ctx, eventID, m.ID, partIDs)
+		parts = m.PartIDs
+		return tx.ReplaceParts(ctx, eventID, m.ID, parts)
 	})
 	if err != nil {
 		return List{}, err
 	}
-	s.logger.InfoContext(ctx, "event signup saved",
-		slog.String("user_id", actor.UserID.String()),
-		slog.String("event_id", eventID.String()),
-		slog.Int("parts", len(partIDs)),
-	)
+	if parts != nil {
+		s.logger.InfoContext(ctx, "event signup saved",
+			slog.String("user_id", actor.UserID.String()),
+			slog.String("event_id", eventID.String()),
+			slog.Int("parts", len(parts)),
+		)
+	}
 	return s.List(ctx, actor, eventID)
 }
 
@@ -194,17 +193,21 @@ func (s *Service) Withdraw(ctx context.Context, actor auth.Principal, eventID uu
 	return s.List(ctx, actor, eventID)
 }
 
-// SetFor sets a member's parts for the event on their behalf (management
-// team), at any time and with any part.
-func (s *Service) SetFor(ctx context.Context, actor auth.Principal, eventID, userID uuid.UUID, partIDs []uuid.UUID) (List, error) {
+// SetFor signs a member up on their behalf (management team), at any time.
+// partIDs nil means "the parts in their profile"; otherwise any parts may be
+// given for this event only, without touching the profile.
+func (s *Service) SetFor(ctx context.Context, actor auth.Principal, eventID, userID uuid.UUID, partIDs *[]uuid.UUID) (List, error) {
 	if !isManager(actor) {
 		return List{}, auth.ErrForbidden
 	}
-	partIDs, err := cleanPartIDs(partIDs)
-	if err != nil {
-		return List{}, err
+	var chosen []uuid.UUID
+	if partIDs != nil {
+		var err error
+		if chosen, err = cleanPartIDs(*partIDs); err != nil {
+			return List{}, err
+		}
 	}
-	err = s.store.InTx(ctx, func(tx txStore) error {
+	err := s.store.InTx(ctx, func(tx txStore) error {
 		e, err := tx.LockEvent(ctx, eventID)
 		if err != nil {
 			return err
@@ -219,7 +222,13 @@ func (s *Service) SetFor(ctx context.Context, actor auth.Principal, eventID, use
 		if !m.Active {
 			return ErrMemberInactive
 		}
-		return tx.ReplaceParts(ctx, eventID, userID, partIDs)
+		if chosen == nil {
+			if len(m.PartIDs) == 0 {
+				return ErrNoParts
+			}
+			chosen = m.PartIDs
+		}
+		return tx.ReplaceParts(ctx, eventID, userID, chosen)
 	})
 	if err != nil {
 		return List{}, err
@@ -228,7 +237,7 @@ func (s *Service) SetFor(ctx context.Context, actor auth.Principal, eventID, use
 		slog.String("by_user_id", actor.UserID.String()),
 		slog.String("user_id", userID.String()),
 		slog.String("event_id", eventID.String()),
-		slog.Int("parts", len(partIDs)),
+		slog.Int("parts", len(chosen)),
 	)
 	return s.List(ctx, actor, eventID)
 }

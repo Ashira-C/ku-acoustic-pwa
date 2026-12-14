@@ -27,20 +27,19 @@ type fakeService struct {
 	gotActor auth.Principal
 	gotEvent uuid.UUID
 	gotUser  uuid.UUID
-	gotParts []uuid.UUID
+	gotParts *[]uuid.UUID
 }
 
 func (f *fakeService) result(name string, actor auth.Principal, eventID uuid.UUID) (List, error) {
 	f.called, f.gotActor, f.gotEvent = name, actor, eventID
-	return List{EventID: eventID, Parts: []PartGroup{}, MyPartIDs: []uuid.UUID{}, ChoosablePartIDs: []uuid.UUID{}}, f.err
+	return List{EventID: eventID, Parts: []PartGroup{}, MyPartIDs: []uuid.UUID{}, ProfilePartIDs: []uuid.UUID{}}, f.err
 }
 
 func (f *fakeService) List(_ context.Context, a auth.Principal, e uuid.UUID) (List, error) {
 	return f.result("List", a, e)
 }
 
-func (f *fakeService) SignUp(_ context.Context, a auth.Principal, e uuid.UUID, p []uuid.UUID) (List, error) {
-	f.gotParts = p
+func (f *fakeService) SignUp(_ context.Context, a auth.Principal, e uuid.UUID) (List, error) {
 	return f.result("SignUp", a, e)
 }
 
@@ -48,7 +47,7 @@ func (f *fakeService) Withdraw(_ context.Context, a auth.Principal, e uuid.UUID)
 	return f.result("Withdraw", a, e)
 }
 
-func (f *fakeService) SetFor(_ context.Context, a auth.Principal, e, u uuid.UUID, p []uuid.UUID) (List, error) {
+func (f *fakeService) SetFor(_ context.Context, a auth.Principal, e, u uuid.UUID, p *[]uuid.UUID) (List, error) {
 	f.gotUser, f.gotParts = u, p
 	return f.result("SetFor", a, e)
 }
@@ -112,7 +111,7 @@ func TestRouteRoles(t *testing.T) {
 		wantCall           string
 	}{
 		{http.MethodGet, "/api/v1/events/" + ev + "/signups", "", auth.RoleMember, "List"},
-		{http.MethodPut, "/api/v1/events/" + ev + "/signup", body, auth.RoleMember, "SignUp"},
+		{http.MethodPut, "/api/v1/events/" + ev + "/signup", "", auth.RoleMember, "SignUp"},
 		{http.MethodDelete, "/api/v1/events/" + ev + "/signup", "", auth.RoleMember, "Withdraw"},
 		{http.MethodPut, "/api/v1/events/" + ev + "/signups/" + user, body, auth.RoleManager, "SetFor"},
 		{http.MethodDelete, "/api/v1/events/" + ev + "/signups/" + user, "", auth.RoleManager, "RemoveFor"},
@@ -137,16 +136,28 @@ func TestRouteRoles(t *testing.T) {
 	}
 }
 
-func TestRequestsReachService(t *testing.T) {
-	s := newTestServer(t, nil)
+func TestTeamSignupBody(t *testing.T) {
 	ev, user, part := uuid.New(), uuid.New(), uuid.New()
+	path := "/api/v1/events/" + ev.String() + "/signups/" + user.String()
 
-	code, _ := s.do(http.MethodPut, "/api/v1/events/"+ev.String()+"/signups/"+user.String(), auth.RoleManager,
-		`{"part_ids":["`+part.String()+`"]}`)
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, user, s.svc.gotUser)
-	assert.Equal(t, []uuid.UUID{part}, s.svc.gotParts)
-	assert.Equal(t, auth.RoleManager, s.svc.gotActor.Role)
+	t.Run("chosen parts", func(t *testing.T) {
+		s := newTestServer(t, nil)
+		code, _ := s.do(http.MethodPut, path, auth.RoleManager, `{"part_ids":["`+part.String()+`"]}`)
+		require.Equal(t, http.StatusOK, code)
+		assert.Equal(t, user, s.svc.gotUser)
+		require.NotNil(t, s.svc.gotParts)
+		assert.Equal(t, []uuid.UUID{part}, *s.svc.gotParts)
+		assert.Equal(t, auth.RoleManager, s.svc.gotActor.Role)
+	})
+
+	for name, body := range map[string]string{"no body": "", "no part_ids": `{}`} {
+		t.Run(name+" means profile parts", func(t *testing.T) {
+			s := newTestServer(t, nil)
+			code, _ := s.do(http.MethodPut, path, auth.RoleManager, body)
+			require.Equal(t, http.StatusOK, code)
+			assert.Nil(t, s.svc.gotParts)
+		})
+	}
 }
 
 func TestBadPaths(t *testing.T) {
@@ -160,7 +171,7 @@ func TestBadPaths(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, code)
 	assert.Equal(t, "member_not_found", errCode)
 
-	code, errCode = s.do(http.MethodPut, "/api/v1/events/"+uuid.New().String()+"/signup", auth.RoleMember, `{"part_ids":`)
+	code, errCode = s.do(http.MethodPut, "/api/v1/events/"+uuid.New().String()+"/signups/"+uuid.New().String(), auth.RoleManager, `{"part_ids":`)
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Equal(t, "invalid_request", errCode)
 }
@@ -179,14 +190,14 @@ func TestErrorCodes(t *testing.T) {
 		{event.ErrCancelled, http.StatusConflict, "event_cancelled"},
 		{ErrSignupClosed, http.StatusConflict, "signup_closed"},
 		{ErrMemberInactive, http.StatusConflict, "member_inactive"},
-		{ErrPartNotInProfile, http.StatusBadRequest, "part_not_in_profile"},
+		{ErrNoParts, http.StatusConflict, "no_parts"},
 		{ErrUnknownPart, http.StatusBadRequest, "unknown_part"},
 		{assert.AnError, http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.wantCode, func(t *testing.T) {
 			s := newTestServer(t, tt.err)
-			code, errCode := s.do(http.MethodPut, path, auth.RoleMember, `{"part_ids":[]}`)
+			code, errCode := s.do(http.MethodPut, path, auth.RoleMember, "")
 			assert.Equal(t, tt.wantStatus, code)
 			assert.Equal(t, tt.wantCode, errCode)
 		})

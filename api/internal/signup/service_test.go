@@ -190,13 +190,15 @@ func group(l List, p Part) []uuid.UUID {
 	return nil
 }
 
+func ids(v ...uuid.UUID) *[]uuid.UUID { return &v }
+
 // --- List ---
 
 func TestListGroupsByPart(t *testing.T) {
 	e := newEnv()
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID, guitar.ID})
+	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	require.NoError(t, err)
-	_, err = e.svc.SignUp(ctx, e.manager, e.ev.ID, []uuid.UUID{guitar.ID})
+	_, err = e.svc.SignUp(ctx, e.manager, e.ev.ID)
 	require.NoError(t, err)
 
 	l, err := e.svc.List(ctx, e.singer, e.ev.ID)
@@ -209,8 +211,16 @@ func TestListGroupsByPart(t *testing.T) {
 	assert.NotNil(t, l.Parts[2].Signups, "[] in JSON, not null")
 	assert.Equal(t, 2, l.PeopleCount, "people, not rows")
 	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID}, l.MyPartIDs)
-	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID}, l.ChoosablePartIDs, "profile parts, in display order")
+	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID}, l.ProfilePartIDs, "in display order")
 	assert.True(t, l.SignupOpen)
+}
+
+func TestListBeforeSigningUp(t *testing.T) {
+	e := newEnv()
+	l, err := e.svc.List(ctx, e.singer, e.ev.ID)
+	require.NoError(t, err)
+	assert.Empty(t, l.MyPartIDs)
+	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID}, l.ProfilePartIDs, "what signing up will use")
 }
 
 func TestListOfCancelledEvent(t *testing.T) {
@@ -226,75 +236,67 @@ func TestListOfCancelledEvent(t *testing.T) {
 
 // --- SignUp / Withdraw (own) ---
 
-func TestSignUpChangesPartsAndKeepsTime(t *testing.T) {
+func TestSignUpUsesProfileParts(t *testing.T) {
 	e := newEnv()
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID, vocal.ID})
-	require.NoError(t, err)
-	first := e.store.signups[key{e.ev.ID, e.singer.UserID, vocal.ID}]
-
-	l, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{guitar.ID, vocal.ID})
+	l, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID}, l.MyPartIDs)
-	assert.Equal(t, first, e.store.signups[key{e.ev.ID, e.singer.UserID, vocal.ID}], "kept part keeps its time")
+	first := e.store.signups[key{e.ev.ID, e.singer.UserID, vocal.ID}]
 
-	l, err = e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{guitar.ID})
+	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID)
+	require.NoError(t, err, "signing up twice is harmless")
+	assert.Equal(t, first, e.store.signups[key{e.ev.ID, e.singer.UserID, vocal.ID}], "nothing rewritten")
+}
+
+func TestSignUpAgainKeepsTeamParts(t *testing.T) {
+	e := newEnv()
+	_, err := e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, ids(perc.ID))
+	require.NoError(t, err, "the team may set any part for this event")
+
+	l, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{guitar.ID}, l.MyPartIDs, "vocal dropped")
+	assert.Equal(t, []uuid.UUID{perc.ID}, l.MyPartIDs, "the member pressing sign up does not undo the team's choice")
 }
 
 func TestSignUpRejects(t *testing.T) {
 	e := newEnv()
 
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, nil)
-	var verr *ValidationError
-	assert.ErrorAs(t, err, &verr)
-
-	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID, perc.ID})
-	assert.ErrorIs(t, err, ErrPartNotInProfile)
-	assert.Empty(t, e.store.signups, "nothing saved")
-
-	_, err = e.svc.SignUp(ctx, e.singer, uuid.New(), []uuid.UUID{vocal.ID})
+	_, err := e.svc.SignUp(ctx, e.singer, uuid.New())
 	assert.ErrorIs(t, err, event.ErrNotFound)
+
+	noParts := e.store.members[e.singer.UserID]
+	noParts.PartIDs = nil
+	e.store.members[e.singer.UserID] = noParts
+	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID)
+	assert.ErrorIs(t, err, ErrNoParts)
 
 	inactive := e.store.members[e.singer.UserID]
 	inactive.Active = false
 	e.store.members[e.singer.UserID] = inactive
-	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID})
+	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	assert.ErrorIs(t, err, ErrMemberInactive, "token older than the status change")
 
-	_, err = e.svc.SignUp(ctx, auth.Principal{UserID: uuid.New(), Role: auth.RoleMember}, e.ev.ID, []uuid.UUID{vocal.ID})
+	_, err = e.svc.SignUp(ctx, auth.Principal{UserID: uuid.New(), Role: auth.RoleMember}, e.ev.ID)
 	assert.ErrorIs(t, err, auth.ErrForbidden, "account gone")
-}
-
-func TestSignUpKeepsPartThatLeftTheProfile(t *testing.T) {
-	e := newEnv()
-	_, err := e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, []uuid.UUID{perc.ID})
-	require.NoError(t, err, "the team may add any part")
-
-	// Percussion is not in the singer's profile, but they may keep it while
-	// adding a profile part.
-	l, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{perc.ID, vocal.ID})
-	require.NoError(t, err)
-	assert.Equal(t, []uuid.UUID{vocal.ID, perc.ID}, l.MyPartIDs)
-	assert.Equal(t, []uuid.UUID{vocal.ID, guitar.ID, perc.ID}, l.ChoosablePartIDs)
+	assert.Empty(t, e.store.signups, "nothing saved")
 }
 
 func TestOwnSignUpOnlyWhileOpen(t *testing.T) {
 	e := newEnv()
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID})
+	_, err := e.svc.SignUp(ctx, e.manager, e.ev.ID)
 	require.NoError(t, err)
 
 	e.close()
-	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{guitar.ID})
+	_, err = e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	assert.ErrorIs(t, err, ErrSignupClosed)
-	_, err = e.svc.Withdraw(ctx, e.singer, e.ev.ID)
-	assert.ErrorIs(t, err, ErrSignupClosed, "after closing, only the team can remove a sign-up")
+	_, err = e.svc.Withdraw(ctx, e.manager, e.ev.ID)
+	assert.ErrorIs(t, err, ErrSignupClosed, "after closing, only the team's own routes remove a sign-up")
 	assert.Len(t, e.store.signups, 1)
 }
 
 func TestWithdraw(t *testing.T) {
 	e := newEnv()
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID, guitar.ID})
+	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	require.NoError(t, err)
 
 	l, err := e.svc.Withdraw(ctx, e.singer, e.ev.ID)
@@ -310,12 +312,12 @@ func TestCancelledEventBlocksChanges(t *testing.T) {
 	e := newEnv()
 	e.cancel()
 
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID})
+	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	assert.ErrorIs(t, err, event.ErrNotFound, "members cannot tell it exists")
 	_, err = e.svc.Withdraw(ctx, e.singer, e.ev.ID)
 	assert.ErrorIs(t, err, event.ErrNotFound)
 
-	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, []uuid.UUID{vocal.ID})
+	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, nil)
 	assert.ErrorIs(t, err, event.ErrCancelled)
 	_, err = e.svc.RemoveFor(ctx, e.manager, e.ev.ID, e.singer.UserID)
 	assert.ErrorIs(t, err, event.ErrCancelled)
@@ -323,13 +325,24 @@ func TestCancelledEventBlocksChanges(t *testing.T) {
 
 // --- SetFor / RemoveFor (management team) ---
 
+func TestTeamSignsUpWithProfileParts(t *testing.T) {
+	e := newEnv()
+	e.close()
+
+	l, err := e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, nil)
+	require.NoError(t, err, "any time")
+	assert.Equal(t, []uuid.UUID{e.singer.UserID}, group(l, vocal))
+	assert.Equal(t, []uuid.UUID{e.singer.UserID}, group(l, guitar))
+}
+
 func TestTeamChangesSignupsAfterClosing(t *testing.T) {
 	e := newEnv()
 	e.close()
 
-	l, err := e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, []uuid.UUID{perc.ID})
+	l, err := e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, ids(perc.ID, perc.ID))
 	require.NoError(t, err, "any time, any part")
 	assert.Equal(t, []uuid.UUID{e.singer.UserID}, group(l, perc))
+	assert.Empty(t, group(l, vocal))
 
 	l, err = e.svc.RemoveFor(ctx, e.manager, e.ev.ID, e.singer.UserID)
 	require.NoError(t, err)
@@ -339,28 +352,32 @@ func TestTeamChangesSignupsAfterClosing(t *testing.T) {
 func TestTeamRejects(t *testing.T) {
 	e := newEnv()
 
-	_, err := e.svc.SetFor(ctx, e.singer, e.ev.ID, e.manager.UserID, []uuid.UUID{vocal.ID})
+	_, err := e.svc.SetFor(ctx, e.singer, e.ev.ID, e.manager.UserID, nil)
 	assert.ErrorIs(t, err, auth.ErrForbidden)
 	_, err = e.svc.RemoveFor(ctx, e.singer, e.ev.ID, e.manager.UserID)
 	assert.ErrorIs(t, err, auth.ErrForbidden)
 
-	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, uuid.New(), []uuid.UUID{vocal.ID})
+	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, ids())
+	var verr *ValidationError
+	assert.ErrorAs(t, err, &verr, "an explicit empty list is a mistake, not \"profile parts\"")
+
+	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, uuid.New(), nil)
 	assert.ErrorIs(t, err, ErrMemberNotFound)
 
-	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, []uuid.UUID{uuid.New()})
+	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, ids(uuid.New()))
 	assert.ErrorIs(t, err, ErrUnknownPart)
 	assert.Empty(t, e.store.signups, "rolled back")
 
 	inactive := e.store.members[e.singer.UserID]
 	inactive.Active = false
 	e.store.members[e.singer.UserID] = inactive
-	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, []uuid.UUID{vocal.ID})
+	_, err = e.svc.SetFor(ctx, e.manager, e.ev.ID, e.singer.UserID, nil)
 	assert.ErrorIs(t, err, ErrMemberInactive)
 }
 
 func TestInactiveMemberStaysListed(t *testing.T) {
 	e := newEnv()
-	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID, []uuid.UUID{vocal.ID})
+	_, err := e.svc.SignUp(ctx, e.singer, e.ev.ID)
 	require.NoError(t, err)
 
 	// The member leaves the club; the sign-up stays and the team can still remove it.

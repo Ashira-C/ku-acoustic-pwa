@@ -14,14 +14,14 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/httpx"
 )
 
-// Request bodies hold at most 7 part IDs.
+// The only body (management sign-up) holds at most 7 part IDs.
 const maxBodyBytes = 4 << 10
 
 type service interface {
 	List(ctx context.Context, actor auth.Principal, eventID uuid.UUID) (List, error)
-	SignUp(ctx context.Context, actor auth.Principal, eventID uuid.UUID, partIDs []uuid.UUID) (List, error)
+	SignUp(ctx context.Context, actor auth.Principal, eventID uuid.UUID) (List, error)
 	Withdraw(ctx context.Context, actor auth.Principal, eventID uuid.UUID) (List, error)
-	SetFor(ctx context.Context, actor auth.Principal, eventID, userID uuid.UUID, partIDs []uuid.UUID) (List, error)
+	SetFor(ctx context.Context, actor auth.Principal, eventID, userID uuid.UUID, partIDs *[]uuid.UUID) (List, error)
 	RemoveFor(ctx context.Context, actor auth.Principal, eventID, userID uuid.UUID) (List, error)
 }
 
@@ -36,8 +36,10 @@ func NewHandler(svc service, logger *slog.Logger) *Handler {
 
 // RegisterRoutes mounts the sign-up routes under /events/:id. Every write
 // answers with the whole updated list, so the page refreshes in one step.
-//   - /signup              the caller's own sign-up (any member)
-//   - /signups/:userId     someone's sign-up, by the management team
+//   - /signup              the caller's own sign-up (any member, no body: the
+//     parts come from their profile)
+//   - /signups/:userId     someone's sign-up, by the management team (body
+//     optional: {"part_ids": [...]} for parts other than the profile's)
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFunc) {
 	manager := auth.RequireRole(auth.RoleManager)
 
@@ -49,8 +51,9 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFun
 	g.DELETE("/signups/:userId", manager, h.removeFor)
 }
 
+// partsRequest: a missing body or missing part_ids means "profile parts".
 type partsRequest struct {
-	PartIDs []uuid.UUID `json:"part_ids"`
+	PartIDs *[]uuid.UUID `json:"part_ids"`
 }
 
 func (h *Handler) list(c *gin.Context) {
@@ -68,12 +71,8 @@ func (h *Handler) signUp(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req partsRequest
-	if !bindJSON(c, &req) {
-		return
-	}
 	h.respond(c, func(ctx context.Context) (List, error) {
-		return h.svc.SignUp(ctx, actor, eventID, req.PartIDs)
+		return h.svc.SignUp(ctx, actor, eventID)
 	})
 }
 
@@ -97,7 +96,7 @@ func (h *Handler) setFor(c *gin.Context) {
 		return
 	}
 	var req partsRequest
-	if !bindJSON(c, &req) {
+	if c.Request.ContentLength != 0 && !bindJSON(c, &req) {
 		return
 	}
 	h.respond(c, func(ctx context.Context) (List, error) {
@@ -147,8 +146,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		httpx.Error(c, http.StatusConflict, "signup_closed", "sign-up for this event is closed; ask the management team")
 	case errors.Is(err, ErrMemberInactive):
 		httpx.Error(c, http.StatusConflict, "member_inactive", "the member is not active")
-	case errors.Is(err, ErrPartNotInProfile):
-		httpx.Error(c, http.StatusBadRequest, "part_not_in_profile", "you can only sign up for parts in your profile")
+	case errors.Is(err, ErrNoParts):
+		httpx.Error(c, http.StatusConflict, "no_parts", "the member has no parts in their profile; the management team adds them first")
 	case errors.Is(err, ErrUnknownPart):
 		httpx.Error(c, http.StatusBadRequest, "unknown_part", "one of the parts does not exist")
 	default:

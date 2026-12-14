@@ -59,10 +59,9 @@ type List struct {
 	PeopleCount int `json:"people_count"`
 	// MyPartIDs are the caller's own sign-ups (empty if not signed up).
 	MyPartIDs []uuid.UUID `json:"my_part_ids"`
-	// ChoosablePartIDs are the parts the caller may pick when signing up: the
-	// parts in their profile, plus any part they already signed up for. The
-	// sign-up form ticks the profile parts for them (auto part detection).
-	ChoosablePartIDs []uuid.UUID `json:"choosable_part_ids"`
+	// ProfilePartIDs are the caller's parts, which signing up will use (shown
+	// on the sign-up button: auto part detection).
+	ProfilePartIDs []uuid.UUID `json:"profile_part_ids"`
 }
 
 func buildList(eventID uuid.UUID, open bool, parts []Part, rows []Row, me Member) List {
@@ -80,10 +79,10 @@ func buildList(eventID uuid.UUID, open bool, parts []Part, rows []Row, me Member
 		}
 	}
 
-	l := List{EventID: eventID, SignupOpen: open, Parts: make([]PartGroup, 0, len(parts)), PeopleCount: len(people), MyPartIDs: []uuid.UUID{}, ChoosablePartIDs: []uuid.UUID{}}
-	choosable := make(map[uuid.UUID]bool, len(me.PartIDs))
+	l := List{EventID: eventID, SignupOpen: open, Parts: make([]PartGroup, 0, len(parts)), PeopleCount: len(people), MyPartIDs: []uuid.UUID{}, ProfilePartIDs: []uuid.UUID{}}
+	profile := make(map[uuid.UUID]bool, len(me.PartIDs))
 	for _, id := range me.PartIDs {
-		choosable[id] = true
+		profile[id] = true
 	}
 	for _, p := range parts {
 		signups := byPart[p.ID]
@@ -94,8 +93,8 @@ func buildList(eventID uuid.UUID, open bool, parts []Part, rows []Row, me Member
 		if mine[p.ID] {
 			l.MyPartIDs = append(l.MyPartIDs, p.ID)
 		}
-		if mine[p.ID] || choosable[p.ID] {
-			l.ChoosablePartIDs = append(l.ChoosablePartIDs, p.ID)
+		if profile[p.ID] {
+			l.ProfilePartIDs = append(l.ProfilePartIDs, p.ID)
 		}
 	}
 	return l

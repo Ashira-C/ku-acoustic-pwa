@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { roleLabels } from "@/lib/members";
 import { hasRole } from "@/lib/session";
 
-// Placeholder home page until the dashboard is built (Phase 3+).
+// Placeholder home page until the dashboard is built.
 export default function HomePage() {
   const { user, signOut, signOutEverywhere } = useAuth();
   const [busy, setBusy] = useState(false);
@@ -34,11 +34,16 @@ export default function HomePage() {
         </p>
       </header>
 
-      {hasRole(user.role, "MANAGER") && (
+      <div className="flex flex-col gap-2">
         <Button asChild size="lg">
-          <Link href="/members">จัดการสมาชิก</Link>
+          <Link href="/events">งานของชมรม</Link>
         </Button>
-      )}
+        {hasRole(user.role, "MANAGER") && (
+          <Button asChild size="lg" variant="outline">
+            <Link href="/members">จัดการสมาชิก</Link>
+          </Button>
+        )}
+      </div>
 
       <div className="flex flex-col gap-2">
         <button

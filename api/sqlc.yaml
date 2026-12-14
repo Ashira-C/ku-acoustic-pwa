@@ -24,3 +24,13 @@ sql:
               import: "time"
               type: "Time"
               pointer: true
+          # Event dates (rehearsal_start_date, ...): time.Time instead of pgtype.Date;
+          # internal/event wraps them in its own Date type ("YYYY-MM-DD").
+          - db_type: "date"
+            go_type: "time.Time"
+          - db_type: "date"
+            nullable: true
+            go_type:
+              import: "time"
+              type: "Time"
+              pointer: true

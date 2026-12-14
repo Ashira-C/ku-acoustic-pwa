@@ -16,14 +16,14 @@ const createEvent = `-- name: CreateEvent :one
 INSERT INTO events (
     title, description, location,
     rehearsal_start_date, dress_rehearsal_date, performance_date,
-    signup_deadline
+    signup_deadline, weekend_rehearsals
 )
 VALUES (
     $1, $2, $3,
     $4, $5, $6,
-    $7
+    $7, $8
 )
-RETURNING id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at
+RETURNING id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at, weekend_rehearsals
 `
 
 type CreateEventParams struct {
@@ -34,6 +34,7 @@ type CreateEventParams struct {
 	DressRehearsalDate *time.Time `json:"dress_rehearsal_date"`
 	PerformanceDate    time.Time  `json:"performance_date"`
 	SignupDeadline     time.Time  `json:"signup_deadline"`
+	WeekendRehearsals  bool       `json:"weekend_rehearsals"`
 }
 
 func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event, error) {
@@ -45,6 +46,7 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		arg.DressRehearsalDate,
 		arg.PerformanceDate,
 		arg.SignupDeadline,
+		arg.WeekendRehearsals,
 	)
 	var i Event
 	err := row.Scan(
@@ -61,12 +63,13 @@ func (q *Queries) CreateEvent(ctx context.Context, arg CreateEventParams) (Event
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SongsPublishedAt,
+		&i.WeekendRehearsals,
 	)
 	return i, err
 }
 
 const getEventByID = `-- name: GetEventByID :one
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at, weekend_rehearsals FROM events
 WHERE id = $1
 `
 
@@ -87,12 +90,13 @@ func (q *Queries) GetEventByID(ctx context.Context, id uuid.UUID) (Event, error)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SongsPublishedAt,
+		&i.WeekendRehearsals,
 	)
 	return i, err
 }
 
 const listEventsByStatus = `-- name: ListEventsByStatus :many
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at, weekend_rehearsals FROM events
 WHERE status = $1
 ORDER BY performance_date DESC, created_at DESC
 `
@@ -122,6 +126,7 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, status EventStatus) ([
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SongsPublishedAt,
+			&i.WeekendRehearsals,
 		); err != nil {
 			return nil, err
 		}
@@ -134,7 +139,7 @@ func (q *Queries) ListEventsByStatus(ctx context.Context, status EventStatus) ([
 }
 
 const lockEventByID = `-- name: LockEventByID :one
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at, weekend_rehearsals FROM events
 WHERE id = $1
 FOR UPDATE
 `
@@ -158,6 +163,7 @@ func (q *Queries) LockEventByID(ctx context.Context, id uuid.UUID) (Event, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SongsPublishedAt,
+		&i.WeekendRehearsals,
 	)
 	return i, err
 }
@@ -189,8 +195,9 @@ SET title                = $1,
     dress_rehearsal_date = $5,
     performance_date     = $6,
     signup_deadline      = $7,
+    weekend_rehearsals   = $8,
     updated_at           = now()
-WHERE id = $8
+WHERE id = $9
 `
 
 type UpdateEventParams struct {
@@ -201,6 +208,7 @@ type UpdateEventParams struct {
 	DressRehearsalDate *time.Time `json:"dress_rehearsal_date"`
 	PerformanceDate    time.Time  `json:"performance_date"`
 	SignupDeadline     time.Time  `json:"signup_deadline"`
+	WeekendRehearsals  bool       `json:"weekend_rehearsals"`
 	ID                 uuid.UUID  `json:"id"`
 }
 
@@ -213,6 +221,7 @@ func (q *Queries) UpdateEvent(ctx context.Context, arg UpdateEventParams) error 
 		arg.DressRehearsalDate,
 		arg.PerformanceDate,
 		arg.SignupDeadline,
+		arg.WeekendRehearsals,
 		arg.ID,
 	)
 	return err

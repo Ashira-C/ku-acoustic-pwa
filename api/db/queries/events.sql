@@ -2,12 +2,12 @@
 INSERT INTO events (
     title, description, location,
     rehearsal_start_date, dress_rehearsal_date, performance_date,
-    signup_deadline
+    signup_deadline, weekend_rehearsals
 )
 VALUES (
     @title, @description, @location,
     @rehearsal_start_date, @dress_rehearsal_date, @performance_date,
-    @signup_deadline
+    @signup_deadline, @weekend_rehearsals
 )
 RETURNING *;
 
@@ -38,6 +38,7 @@ SET title                = @title,
     dress_rehearsal_date = @dress_rehearsal_date,
     performance_date     = @performance_date,
     signup_deadline      = @signup_deadline,
+    weekend_rehearsals   = @weekend_rehearsals,
     updated_at           = now()
 WHERE id = @id;
 

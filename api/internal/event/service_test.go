@@ -76,6 +76,7 @@ func (f *fakeStore) SetStatus(_ context.Context, id uuid.UUID, status Status) er
 func withFields(e Event, f Fields) Event {
 	e.Title, e.Description, e.Location = f.Title, f.Description, f.Location
 	e.RehearsalStartDate, e.DressRehearsalDate, e.PerformanceDate = f.RehearsalStartDate, f.DressRehearsalDate, f.PerformanceDate
+	e.WeekendRehearsals = f.WeekendRehearsals
 	e.SignupDeadline = f.SignupDeadline
 	return e
 }
@@ -267,6 +268,26 @@ func TestUpdateChangesOnlyGivenFields(t *testing.T) {
 	got, err = svc.Update(ctx, manager, e.ID, Change{Location: ptr("")})
 	require.NoError(t, err)
 	assert.Nil(t, got.Location, "\"\" clears the location")
+}
+
+func TestWeekendRehearsals(t *testing.T) {
+	svc, _ := newService()
+	e := seed(t, svc)
+	assert.False(t, e.WeekendRehearsals, "off by default")
+
+	got, err := svc.Update(ctx, manager, e.ID, Change{WeekendRehearsals: ptr(true)})
+	require.NoError(t, err)
+	assert.True(t, got.WeekendRehearsals)
+
+	got, err = svc.Update(ctx, manager, e.ID, Change{Title: ptr("Renamed")})
+	require.NoError(t, err)
+	assert.True(t, got.WeekendRehearsals, "left as it is")
+
+	in := validInput()
+	in.WeekendRehearsals = true
+	created, err := svc.Create(ctx, manager, in)
+	require.NoError(t, err)
+	assert.True(t, created.WeekendRehearsals)
 }
 
 func TestUpdateChecksDatesAgainstSavedValues(t *testing.T) {

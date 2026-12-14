@@ -187,7 +187,7 @@ func (q *Queries) ListSongAssignments(ctx context.Context, songIds []uuid.UUID) 
 }
 
 const lockEventForSongs = `-- name: LockEventForSongs :one
-SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at FROM events
+SELECT id, title, description, location, rehearsal_start_date, dress_rehearsal_date, performance_date, signup_deadline, status, cancelled_at, created_at, updated_at, songs_published_at, weekend_rehearsals FROM events
 WHERE id = $1
 FOR SHARE
 `
@@ -211,6 +211,7 @@ func (q *Queries) LockEventForSongs(ctx context.Context, id uuid.UUID) (Event, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SongsPublishedAt,
+		&i.WeekendRehearsals,
 	)
 	return i, err
 }

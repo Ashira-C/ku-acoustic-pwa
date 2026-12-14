@@ -239,6 +239,7 @@ func TestEventJSON(t *testing.T) {
 		"performance_date": "2027-02-01",
 		"signup_deadline": "2027-01-10T23:59:00+07:00",
 		"status": "ACTIVE",
+		"weekend_rehearsals": false,
 		"songs_published_at": null,
 		"signup_open": true
 	}`, string(b))

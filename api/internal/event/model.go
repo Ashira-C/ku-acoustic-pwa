@@ -71,6 +71,9 @@ type Event struct {
 	PerformanceDate    Date      `json:"performance_date"`
 	SignupDeadline     time.Time `json:"signup_deadline"`
 	Status             Status    `json:"status"`
+	// WeekendRehearsals: the management team allows rehearsals on Saturday
+	// and Sunday for this event (urgent events only; off by default).
+	WeekendRehearsals bool `json:"weekend_rehearsals"`
 	// SongsPublishedAt is when the song list was announced to members (nil:
 	// not yet; only the management team sees the songs). Set by package song.
 	SongsPublishedAt *time.Time `json:"songs_published_at"`
@@ -95,6 +98,7 @@ type Fields struct {
 	DressRehearsalDate *Date
 	PerformanceDate    Date
 	SignupDeadline     time.Time
+	WeekendRehearsals  bool
 }
 
 func (e Event) fields() Fields {
@@ -106,6 +110,7 @@ func (e Event) fields() Fields {
 		DressRehearsalDate: e.DressRehearsalDate,
 		PerformanceDate:    e.PerformanceDate,
 		SignupDeadline:     e.SignupDeadline,
+		WeekendRehearsals:  e.WeekendRehearsals,
 	}
 }
 
@@ -119,6 +124,7 @@ type Input struct {
 	DressRehearsalDate string
 	PerformanceDate    string
 	SignupDeadline     string
+	WeekendRehearsals  bool
 }
 
 // Change is a partial update: nil means "leave as it is". An empty string
@@ -131,12 +137,13 @@ type Change struct {
 	DressRehearsalDate *string
 	PerformanceDate    *string
 	SignupDeadline     *string
+	WeekendRehearsals  *bool
 }
 
 func (c Change) empty() bool {
 	return c.Title == nil && c.Description == nil && c.Location == nil &&
 		c.RehearsalStartDate == nil && c.DressRehearsalDate == nil &&
-		c.PerformanceDate == nil && c.SignupDeadline == nil
+		c.PerformanceDate == nil && c.SignupDeadline == nil && c.WeekendRehearsals == nil
 }
 
 // ValidationError tells the client which field is wrong and why.
@@ -251,6 +258,7 @@ func (in Input) parse() (Fields, error) {
 	if f.SignupDeadline, err = parseDeadline(in.SignupDeadline); err != nil {
 		return Fields{}, err
 	}
+	f.WeekendRehearsals = in.WeekendRehearsals
 	return f, nil
 }
 
@@ -264,6 +272,7 @@ type patch struct {
 	dressSet                    bool
 	dress                       *Date
 	deadline                    *time.Time
+	weekend                     *bool
 }
 
 func (c Change) parse() (patch, error) {
@@ -317,6 +326,7 @@ func (c Change) parse() (patch, error) {
 		}
 		p.deadline = &v
 	}
+	p.weekend = c.WeekendRehearsals
 	return p, nil
 }
 
@@ -341,6 +351,9 @@ func (p patch) applyTo(f Fields) Fields {
 	}
 	if p.deadline != nil {
 		f.SignupDeadline = *p.deadline
+	}
+	if p.weekend != nil {
+		f.WeekendRehearsals = *p.weekend
 	}
 	return f
 }

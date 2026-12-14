@@ -140,6 +140,19 @@ func (ns NullUserStatus) Value() (driver.Value, error) {
 	return string(ns.UserStatus), nil
 }
 
+type AvailabilityRange struct {
+	UserID      uuid.UUID `json:"user_id"`
+	Date        time.Time `json:"date"`
+	StartMinute int16     `json:"start_minute"`
+	EndMinute   int16     `json:"end_minute"`
+}
+
+type AvailabilityWeek struct {
+	UserID      uuid.UUID `json:"user_id"`
+	WeekStart   time.Time `json:"week_start"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
 type Event struct {
 	ID                 uuid.UUID   `json:"id"`
 	Title              string      `json:"title"`
@@ -154,6 +167,7 @@ type Event struct {
 	CreatedAt          time.Time   `json:"created_at"`
 	UpdatedAt          time.Time   `json:"updated_at"`
 	SongsPublishedAt   *time.Time  `json:"songs_published_at"`
+	WeekendRehearsals  bool        `json:"weekend_rehearsals"`
 }
 
 type EventSignup struct {

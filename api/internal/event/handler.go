@@ -90,6 +90,7 @@ type createRequest struct {
 	DressRehearsalDate string `json:"dress_rehearsal_date"`
 	PerformanceDate    string `json:"performance_date"`
 	SignupDeadline     string `json:"signup_deadline"`
+	WeekendRehearsals  bool   `json:"weekend_rehearsals"`
 }
 
 func (h *Handler) create(c *gin.Context) {
@@ -119,6 +120,7 @@ type updateRequest struct {
 	DressRehearsalDate *string `json:"dress_rehearsal_date"`
 	PerformanceDate    *string `json:"performance_date"`
 	SignupDeadline     *string `json:"signup_deadline"`
+	WeekendRehearsals  *bool   `json:"weekend_rehearsals"`
 }
 
 func (h *Handler) update(c *gin.Context) {

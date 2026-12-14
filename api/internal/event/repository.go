@@ -56,6 +56,7 @@ func (r *Repository) CreateEvent(ctx context.Context, f Fields) (Event, error) {
 		DressRehearsalDate: dbDate(f.DressRehearsalDate),
 		PerformanceDate:    f.PerformanceDate.Time(),
 		SignupDeadline:     f.SignupDeadline,
+		WeekendRehearsals:  f.WeekendRehearsals,
 	})
 	if err != nil {
 		return Event{}, fmt.Errorf("create event: %w", err)
@@ -106,6 +107,7 @@ func (t txRepository) UpdateEvent(ctx context.Context, id uuid.UUID, f Fields) e
 		DressRehearsalDate: dbDate(f.DressRehearsalDate),
 		PerformanceDate:    f.PerformanceDate.Time(),
 		SignupDeadline:     f.SignupDeadline,
+		WeekendRehearsals:  f.WeekendRehearsals,
 	})
 	if err != nil {
 		return fmt.Errorf("update event: %w", err)
@@ -136,6 +138,8 @@ func toEvent(row db.Event) Event {
 		// Shown in Thai time, so the JSON reads like what the manager typed.
 		SignupDeadline: row.SignupDeadline.In(Bangkok),
 		Status:         Status(row.Status),
+		// Saturday/Sunday rehearsals allowed (urgent events).
+		WeekendRehearsals: row.WeekendRehearsals,
 	}
 	if row.SongsPublishedAt != nil {
 		t := row.SongsPublishedAt.In(Bangkok)

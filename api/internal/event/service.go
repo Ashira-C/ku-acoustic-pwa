@@ -212,5 +212,6 @@ func (c Change) names() []string {
 	add(c.DressRehearsalDate != nil, "dress_rehearsal_date")
 	add(c.PerformanceDate != nil, "performance_date")
 	add(c.SignupDeadline != nil, "signup_deadline")
+	add(c.WeekendRehearsals != nil, "weekend_rehearsals")
 	return out
 }

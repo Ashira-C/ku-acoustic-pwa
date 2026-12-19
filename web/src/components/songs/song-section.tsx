@@ -155,6 +155,15 @@ export function SongSection({ event, me }: Props) {
         )}
       </div>
 
+      {list.published && list.songs.some(mine) && (
+        <p className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted p-3 text-sm">
+          คุณเล่นในงานนี้ อย่าลืมกรอกเวลาว่างทุกสัปดาห์
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/availability">กรอกเวลาว่าง</Link>
+          </Button>
+        </p>
+      )}
+
       {isManager && !list.published && (
         <p className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
           ยังไม่ประกาศ — สมาชิกยังมองไม่เห็นเพลง จัดเพลงและคนเล่นให้เสร็จแล้วกด &quot;ประกาศ&quot;

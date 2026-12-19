@@ -26,6 +26,40 @@ export type SongWeek = {
   players: PlayerWeek[];
 };
 
+export type Day = {
+  date: string;
+  // Inside the rehearsal dates of an event whose announced songs I play in
+  // (Saturday/Sunday only for events that allow weekend rehearsals).
+  required: boolean;
+  ranges: TimeRange[];
+};
+
+export type EventWindow = {
+  event_id: string;
+  title: string;
+  rehearsal_start_date: string;
+  performance_date: string;
+  weekend_rehearsals: boolean;
+};
+
+export type Week = {
+  week_start: string;
+  locked: boolean; // the week's schedule is made (Monday 06:00): read only
+  submitted_at: string | null;
+  days: Day[]; // 7 days, Monday first
+  events: EventWindow[]; // upcoming events I must fill in free time for
+};
+
+/** My free time for the week containing `week` (omit: this week, Bangkok time). */
+export function getMyWeek(week?: string): Promise<Week> {
+  return authRequest<Week>(`/availability/me${week ? `?week=${week}` : ""}`);
+}
+
+/** Saves the whole week; days not sent are "not free". */
+export function saveMyWeek(week: string, days: DayRanges[]): Promise<Week> {
+  return authRequest<Week>(`/availability/me?week=${week}`, { method: "PUT", body: JSON.stringify({ days }) });
+}
+
 /** Management team: when each player of a song is free during one week. */
 export function getSongAvailability(songId: string, week: string): Promise<SongWeek> {
   return authRequest<SongWeek>(`/songs/${songId}/availability?week=${week}`);
@@ -80,7 +114,7 @@ export function availabilityErrorMessage(code: string): string {
     case "member_inactive":
       return "บัญชีของคุณไม่ได้อยู่ในสถานะใช้งาน";
     case "invalid_input":
-      return "ข้อมูลเวลาว่างไม่ถูกต้อง";
+      return "ข้อมูลเวลาว่างไม่ถูกต้อง (เวลาจบต้องหลังเวลาเริ่ม ระหว่าง 06:00–24:00)";
     case "forbidden":
       return "คุณไม่มีสิทธิ์ดูข้อมูลนี้";
     case "network_error":

@@ -1,6 +1,7 @@
 "use client";
 
 import { MoreHorizontalIcon, PlusIcon, StarIcon } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -170,7 +171,9 @@ export function SongSection({ event, me }: Props) {
                 <span className="mt-0.5 w-5 shrink-0 text-sm text-muted-foreground">{i + 1}.</span>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium">{s.title}</span>
+                    <Link href={`/songs/${s.id}`} className="font-medium hover:underline">
+                      {s.title}
+                    </Link>
                     {s.important && (
                       <Badge variant="secondary">
                         <StarIcon data-icon="inline-start" />

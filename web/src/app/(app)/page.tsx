@@ -46,6 +46,11 @@ export default function HomePage() {
             <Link href="/members">จัดการสมาชิก</Link>
           </Button>
         )}
+        {hasRole(user.role, "ADMIN") && (
+          <Button asChild size="lg" variant="outline">
+            <Link href="/rooms">จัดการห้องซ้อม</Link>
+          </Button>
+        )}
       </div>
 
       <div className="flex flex-col gap-2">

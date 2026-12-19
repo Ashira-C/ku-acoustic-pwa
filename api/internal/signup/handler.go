@@ -148,6 +148,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		httpx.Error(c, http.StatusConflict, "member_inactive", "the member is not active")
 	case errors.Is(err, ErrNoParts):
 		httpx.Error(c, http.StatusConflict, "no_parts", "the member has no parts in their profile; the management team adds them first")
+	case errors.Is(err, ErrAssignedToSong):
+		httpx.Error(c, http.StatusConflict, "assigned_to_song", "the member plays that part in a song of this event; take them off the song first")
 	case errors.Is(err, ErrUnknownPart):
 		httpx.Error(c, http.StatusBadRequest, "unknown_part", "one of the parts does not exist")
 	default:

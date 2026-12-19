@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/availability"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
@@ -19,8 +20,10 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/ratelimit"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/room"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/server"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/signup"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/song"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
 
@@ -83,6 +86,9 @@ func run() error {
 	eventService := event.NewService(event.NewRepository(pool, queries), logger)
 	eventHandler := event.NewHandler(eventService, logger)
 	signupHandler := signup.NewHandler(signup.NewService(signup.NewRepository(pool, queries), eventService, logger), logger)
+	songHandler := song.NewHandler(song.NewService(song.NewRepository(pool, queries), eventService, logger), logger)
+	availabilityHandler := availability.NewHandler(availability.NewService(availability.NewRepository(pool, queries), logger), logger)
+	roomHandler := room.NewHandler(room.NewService(room.NewRepository(queries), logger), logger)
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
@@ -99,6 +105,10 @@ func run() error {
 		Users:   userHandler,
 		Events:  eventHandler,
 		Signups: signupHandler,
+		Songs:   songHandler,
+
+		Availability: availabilityHandler,
+		Rooms:        roomHandler,
 
 		RequireAuth: auth.RequireAuth(accessTokens),
 	})

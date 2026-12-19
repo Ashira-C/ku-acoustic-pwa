@@ -7,11 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/availability"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/httpx"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/room"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/signup"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/song"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/user"
 )
 
@@ -23,6 +26,10 @@ type Deps struct {
 	Users   *user.Handler
 	Events  *event.Handler
 	Signups *signup.Handler
+	Songs   *song.Handler
+	// Availability is members' free time for rehearsals.
+	Availability *availability.Handler
+	Rooms        *room.Handler
 
 	// RequireAuth rejects requests without a valid access token.
 	RequireAuth gin.HandlerFunc
@@ -45,6 +52,9 @@ func NewRouter(d Deps) *gin.Engine {
 	d.Users.RegisterRoutes(v1, d.RequireAuth)
 	d.Events.RegisterRoutes(v1, d.RequireAuth)
 	d.Signups.RegisterRoutes(v1, d.RequireAuth)
+	d.Songs.RegisterRoutes(v1, d.RequireAuth)
+	d.Availability.RegisterRoutes(v1, d.RequireAuth)
+	d.Rooms.RegisterRoutes(v1, d.RequireAuth)
 
 	return r
 }

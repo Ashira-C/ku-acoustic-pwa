@@ -38,9 +38,17 @@ export default function HomePage() {
         <Button asChild size="lg">
           <Link href="/events">งานของชมรม</Link>
         </Button>
+        <Button asChild size="lg" variant="outline">
+          <Link href="/availability">กรอกเวลาว่าง</Link>
+        </Button>
         {hasRole(user.role, "MANAGER") && (
           <Button asChild size="lg" variant="outline">
             <Link href="/members">จัดการสมาชิก</Link>
+          </Button>
+        )}
+        {hasRole(user.role, "ADMIN") && (
+          <Button asChild size="lg" variant="outline">
+            <Link href="/rooms">จัดการห้องซ้อม</Link>
           </Button>
         )}
       </div>

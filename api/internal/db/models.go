@@ -140,6 +140,19 @@ func (ns NullUserStatus) Value() (driver.Value, error) {
 	return string(ns.UserStatus), nil
 }
 
+type AvailabilityRange struct {
+	UserID      uuid.UUID `json:"user_id"`
+	Date        time.Time `json:"date"`
+	StartMinute int16     `json:"start_minute"`
+	EndMinute   int16     `json:"end_minute"`
+}
+
+type AvailabilityWeek struct {
+	UserID      uuid.UUID `json:"user_id"`
+	WeekStart   time.Time `json:"week_start"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
 type Event struct {
 	ID                 uuid.UUID   `json:"id"`
 	Title              string      `json:"title"`
@@ -153,6 +166,8 @@ type Event struct {
 	CancelledAt        *time.Time  `json:"cancelled_at"`
 	CreatedAt          time.Time   `json:"created_at"`
 	UpdatedAt          time.Time   `json:"updated_at"`
+	SongsPublishedAt   *time.Time  `json:"songs_published_at"`
+	WeekendRehearsals  bool        `json:"weekend_rehearsals"`
 }
 
 type EventSignup struct {
@@ -177,6 +192,31 @@ type RefreshToken struct {
 	RotatedAt *time.Time `json:"rotated_at"`
 	RevokedAt *time.Time `json:"revoked_at"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+type Room struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type Song struct {
+	ID        uuid.UUID `json:"id"`
+	EventID   uuid.UUID `json:"event_id"`
+	Title     string    `json:"title"`
+	Artist    *string   `json:"artist"`
+	Important bool      `json:"important"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type SongAssignment struct {
+	SongID  uuid.UUID `json:"song_id"`
+	EventID uuid.UUID `json:"event_id"`
+	UserID  uuid.UUID `json:"user_id"`
+	PartID  uuid.UUID `json:"part_id"`
 }
 
 type User struct {

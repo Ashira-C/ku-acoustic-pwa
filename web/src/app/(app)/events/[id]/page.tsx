@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { EventFormDialog } from "@/components/events/event-form-dialog";
 import { SignupSection } from "@/components/events/signup-section";
+import { SongSection } from "@/components/songs/song-section";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -54,8 +55,8 @@ type Pending = {
 
 /**
  * Event Detail, in two sections: the event's details on top, and below them
- * the sign-up (while open) and the sign-up list. Songs and the rehearsal
- * schedule join the lower section in Phases 4–5.
+ * the sign-up (while open), the songs and the sign-up list. Once sign-up
+ * closes the songs come first; the rehearsal schedule joins in Phase 5.
  */
 export default function EventDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -216,12 +217,23 @@ export default function EventDetailPage() {
         {event.description && <p className="whitespace-pre-line">{event.description}</p>}
       </section>
 
-      {/* Section 2: sign-up now; songs and the rehearsal schedule come later. */}
-      <SignupSection event={event} me={user} />
-      {!event.signup_open && !cancelled && (
-        <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-          รายชื่อเพลงและตารางซ้อมของงานนี้จะแสดงที่นี่ หลังทีมบริหารจัดเพลง
-        </p>
+      {/* Section 2: while sign-up is open, the sign-up comes first (the team
+          may already start on songs); after it closes, the songs do. */}
+      {event.signup_open ? (
+        <>
+          <SignupSection event={event} me={user} />
+          {isManager && <SongSection event={event} me={user} />}
+        </>
+      ) : (
+        <>
+          <SongSection event={event} me={user} />
+          {!cancelled && (
+            <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
+              ตารางซ้อมของงานนี้จะแสดงที่นี่
+            </p>
+          )}
+          <SignupSection event={event} me={user} />
+        </>
       )}
 
       {isManager && (

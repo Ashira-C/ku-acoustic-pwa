@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -66,6 +67,7 @@ function EventForm({ event, onSaved, onCancel }: Pick<Props, "event" | "onSaved"
   const [performance, setPerformance] = useState(event?.performance_date ?? "");
   const [deadlineDate, setDeadlineDate] = useState(initialDeadline.date);
   const [deadlineTime, setDeadlineTime] = useState(initialDeadline.time);
+  const [weekend, setWeekend] = useState(event?.weekend_rehearsals ?? false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -111,6 +113,7 @@ function EventForm({ event, onSaved, onCancel }: Pick<Props, "event" | "onSaved"
       dress_rehearsal_date: dressRehearsal,
       performance_date: performance,
       signup_deadline: deadlineValue(deadlineDate, deadlineTime),
+      weekend_rehearsals: weekend,
     };
 
     setSaving(true);
@@ -232,6 +235,19 @@ function EventForm({ event, onSaved, onCancel }: Pick<Props, "event" | "onSaved"
         <p className="text-xs text-muted-foreground">ต้องปิดก่อนวันเริ่มซ้อม เพื่อให้ทีมบริหารจัดเพลงได้ทัน</p>
       </fieldset>
 
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="event-weekend"
+          checked={weekend}
+          onCheckedChange={(v) => setWeekend(v === true)}
+          className="mt-0.5"
+        />
+        <div className="flex flex-col gap-0.5">
+          <Label htmlFor="event-weekend">ซ้อมเสาร์–อาทิตย์ได้</Label>
+          <p className="text-xs text-muted-foreground">เปิดเฉพาะงานเร่ง ปกติจัดซ้อมแค่จันทร์–ศุกร์</p>
+        </div>
+      </div>
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -264,5 +280,6 @@ function changedFields(event: ClubEvent, input: EventInput): EventChange {
   if (new Date(input.signup_deadline).getTime() !== new Date(event.signup_deadline).getTime()) {
     change.signup_deadline = input.signup_deadline;
   }
+  if (input.weekend_rehearsals !== event.weekend_rehearsals) change.weekend_rehearsals = input.weekend_rehearsals;
   return change;
 }

@@ -20,6 +20,8 @@ export type ClubEvent = {
   performance_date: string;
   signup_deadline: string; // RFC 3339, e.g. 2027-01-10T23:59:00+07:00
   status: EventStatus;
+  weekend_rehearsals: boolean; // Sat–Sun rehearsals allowed (urgent events)
+  songs_published_at: string | null; // song list announced to members; null = not yet
   signup_open: boolean; // worked out by the API from the deadline
 };
 
@@ -31,6 +33,7 @@ export type EventInput = {
   dress_rehearsal_date: string; // "" = none
   performance_date: string;
   signup_deadline: string;
+  weekend_rehearsals: boolean;
 };
 
 // Only the fields that are sent change; "" clears location / dress rehearsal.
@@ -198,6 +201,8 @@ export function eventErrorMessage(code: string, apiMessage: string): string {
       return "ยังไม่มีพาร์ทในโปรไฟล์ ติดต่อทีมบริหารให้เพิ่มพาร์ทก่อน";
     case "unknown_part":
       return "มีพาร์ทที่ไม่มีอยู่ในระบบ ลองโหลดหน้าใหม่";
+    case "assigned_to_song":
+      return "คนนี้ยังเล่นพาร์ทนั้นอยู่ในเพลงของงานนี้ เอาออกจากเพลงก่อน";
     case "forbidden":
       return "คุณไม่มีสิทธิ์ทำรายการนี้";
     case "network_error":

@@ -202,6 +202,19 @@ type Room struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type ScheduleSetting struct {
+	ID                 bool      `json:"id"`
+	WeightAvailability float64   `json:"weight_availability"`
+	WeightMark         float64   `json:"weight_mark"`
+	WeightFairness     float64   `json:"weight_fairness"`
+	WeightPracticed    float64   `json:"weight_practiced"`
+	ThresholdNormal    float64   `json:"threshold_normal"`
+	ThresholdImportant float64   `json:"threshold_important"`
+	SessionsPerWeek    int16     `json:"sessions_per_week"`
+	SessionsPerDay     int16     `json:"sessions_per_day"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
 type Song struct {
 	ID        uuid.UUID `json:"id"`
 	EventID   uuid.UUID `json:"event_id"`

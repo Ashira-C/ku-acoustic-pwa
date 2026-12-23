@@ -6,20 +6,22 @@
 // and this repeats until nothing can be booked. This file holds the score.
 package schedule
 
+import "math"
+
 // Weights tune how candidate sessions are ranked. The ADMIN will be able to
 // change them; DefaultWeights are the values used until then.
 type Weights struct {
 	// Availability is the score of a session where every player is free;
 	// a session where only part of the band is free gets that share of it.
-	Availability float64
+	Availability float64 `json:"availability"`
 	// Mark is added for a song the management team marked as important.
-	Mark float64
+	Mark float64 `json:"mark"`
 	// Fairness is the most a song can get for having had fewer sessions
 	// than the other songs of its event in earlier weeks.
-	Fairness float64
+	Fairness float64 `json:"fairness"`
 	// Practiced is taken off for every session the song already has this
 	// week, so one song does not take all the good times.
-	Practiced float64
+	Practiced float64 `json:"practiced"`
 }
 
 // DefaultWeights keep availability the main factor: a whole band being free
@@ -29,6 +31,37 @@ type Weights struct {
 // again only when it is clearly the best use of a room.
 func DefaultWeights() Weights {
 	return Weights{Availability: 100, Mark: 10, Fairness: 10, Practiced: 20}
+}
+
+// maxWeight only stops typos (an extra zero or two).
+const maxWeight = 1000
+
+// Validate checks values the ADMIN may set: availability must count
+// (above 0), the others may be switched off (0), and none may be negative,
+// which would turn a bonus into a penalty or the other way round.
+func (w Weights) Validate() error {
+	if err := checkWeight("weights.availability", w.Availability, false); err != nil {
+		return err
+	}
+	if err := checkWeight("weights.mark", w.Mark, true); err != nil {
+		return err
+	}
+	if err := checkWeight("weights.fairness", w.Fairness, true); err != nil {
+		return err
+	}
+	return checkWeight("weights.practiced", w.Practiced, true)
+}
+
+func checkWeight(field string, v float64, zeroOK bool) error {
+	switch {
+	case math.IsNaN(v) || math.IsInf(v, 0) || v > maxWeight:
+		return invalid(field, "must be a number up to %d", maxWeight)
+	case v < 0:
+		return invalid(field, "must not be negative")
+	case v == 0 && !zeroOK:
+		return invalid(field, "must be above 0")
+	}
+	return nil
 }
 
 // Factors describe one candidate session at the moment it is scored. The

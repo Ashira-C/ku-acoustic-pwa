@@ -1,9 +1,6 @@
 package schedule
 
-import (
-	"fmt"
-	"math"
-)
+import "math"
 
 // Thresholds decide whether enough of a band can come for a session to be
 // worth booking at all; Score only orders the sessions that pass. A song
@@ -11,9 +8,9 @@ import (
 // week when its players are hard to bring together.
 type Thresholds struct {
 	// Normal is the share of a song's players who must be free.
-	Normal float64
+	Normal float64 `json:"normal"`
 	// Important is the share for a song marked important; never above Normal.
-	Important float64
+	Important float64 `json:"important"`
 }
 
 // DefaultThresholds: three of four players for a normal song, three of five
@@ -28,15 +25,15 @@ func DefaultThresholds() Thresholds {
 // a normal song's.
 func (t Thresholds) Validate() error {
 	for _, v := range []struct {
-		name  string
+		field string
 		share float64
-	}{{"normal", t.Normal}, {"important", t.Important}} {
+	}{{"thresholds.normal", t.Normal}, {"thresholds.important", t.Important}} {
 		if math.IsNaN(v.share) || v.share <= 0.5 || v.share > 1 {
-			return fmt.Errorf("%s threshold must be above 0.5 and at most 1", v.name)
+			return invalid(v.field, "must be above 0.5 and at most 1")
 		}
 	}
 	if t.Important > t.Normal {
-		return fmt.Errorf("important threshold must not be above the normal threshold")
+		return invalid("thresholds.important", "must not be above the normal threshold")
 	}
 	return nil
 }

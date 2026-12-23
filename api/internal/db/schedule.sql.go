@@ -7,7 +7,118 @@ package db
 
 import (
 	"context"
+	"time"
+
+	"github.com/google/uuid"
 )
+
+const addRehearsalSession = `-- name: AddRehearsalSession :one
+INSERT INTO rehearsal_sessions (
+    week_start, song_id, event_id, room_id, date, start_minute, end_minute, players, score
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
+)
+RETURNING id
+`
+
+type AddRehearsalSessionParams struct {
+	WeekStart   time.Time `json:"week_start"`
+	SongID      uuid.UUID `json:"song_id"`
+	EventID     uuid.UUID `json:"event_id"`
+	RoomID      uuid.UUID `json:"room_id"`
+	Date        time.Time `json:"date"`
+	StartMinute int16     `json:"start_minute"`
+	EndMinute   int16     `json:"end_minute"`
+	Players     int16     `json:"players"`
+	Score       float64   `json:"score"`
+}
+
+func (q *Queries) AddRehearsalSession(ctx context.Context, arg AddRehearsalSessionParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, addRehearsalSession,
+		arg.WeekStart,
+		arg.SongID,
+		arg.EventID,
+		arg.RoomID,
+		arg.Date,
+		arg.StartMinute,
+		arg.EndMinute,
+		arg.Players,
+		arg.Score,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const addSessionAttendee = `-- name: AddSessionAttendee :exec
+INSERT INTO rehearsal_session_attendees (session_id, user_id)
+VALUES ($1, $2)
+`
+
+type AddSessionAttendeeParams struct {
+	SessionID uuid.UUID `json:"session_id"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) AddSessionAttendee(ctx context.Context, arg AddSessionAttendeeParams) error {
+	_, err := q.db.Exec(ctx, addSessionAttendee, arg.SessionID, arg.UserID)
+	return err
+}
+
+const claimScheduleWeek = `-- name: ClaimScheduleWeek :execrows
+INSERT INTO schedule_weeks (week_start)
+VALUES ($1)
+ON CONFLICT (week_start) DO NOTHING
+`
+
+// 1 row: this call makes the week's schedule. 0 rows: it was made already
+// (or another call is making it; this waits until that one commits).
+func (q *Queries) ClaimScheduleWeek(ctx context.Context, weekStart time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, claimScheduleWeek, weekStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countEarlierSessions = `-- name: CountEarlierSessions :many
+SELECT song_id, count(*)::int AS sessions
+FROM rehearsal_sessions
+WHERE song_id = ANY($1::uuid[])
+  AND week_start < $2
+GROUP BY song_id
+`
+
+type CountEarlierSessionsParams struct {
+	SongIds   []uuid.UUID `json:"song_ids"`
+	WeekStart time.Time   `json:"week_start"`
+}
+
+type CountEarlierSessionsRow struct {
+	SongID   uuid.UUID `json:"song_id"`
+	Sessions int32     `json:"sessions"`
+}
+
+// Sessions each song had in weeks before this one (fairness bonus).
+func (q *Queries) CountEarlierSessions(ctx context.Context, arg CountEarlierSessionsParams) ([]CountEarlierSessionsRow, error) {
+	rows, err := q.db.Query(ctx, countEarlierSessions, arg.SongIds, arg.WeekStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountEarlierSessionsRow{}
+	for rows.Next() {
+		var i CountEarlierSessionsRow
+		if err := rows.Scan(&i.SongID, &i.Sessions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const deleteScheduleSettings = `-- name: DeleteScheduleSettings :exec
 DELETE FROM schedule_settings
@@ -39,6 +150,145 @@ func (q *Queries) GetScheduleSettings(ctx context.Context) (ScheduleSetting, err
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getScheduleWeekSummary = `-- name: GetScheduleWeekSummary :one
+SELECT w.week_start, w.generated_at,
+       (SELECT count(*) FROM rehearsal_sessions s WHERE s.week_start = w.week_start)::int AS sessions
+FROM schedule_weeks w
+WHERE w.week_start = $1
+`
+
+type GetScheduleWeekSummaryRow struct {
+	WeekStart   time.Time `json:"week_start"`
+	GeneratedAt time.Time `json:"generated_at"`
+	Sessions    int32     `json:"sessions"`
+}
+
+func (q *Queries) GetScheduleWeekSummary(ctx context.Context, weekStart time.Time) (GetScheduleWeekSummaryRow, error) {
+	row := q.db.QueryRow(ctx, getScheduleWeekSummary, weekStart)
+	var i GetScheduleWeekSummaryRow
+	err := row.Scan(&i.WeekStart, &i.GeneratedAt, &i.Sessions)
+	return i, err
+}
+
+const listActivePlayersOfSongs = `-- name: ListActivePlayersOfSongs :many
+SELECT DISTINCT a.song_id, a.user_id
+FROM song_assignments a
+JOIN users u ON u.id = a.user_id
+WHERE a.song_id = ANY($1::uuid[])
+  AND u.status = 'ACTIVE'
+ORDER BY a.song_id, a.user_id
+`
+
+type ListActivePlayersOfSongsRow struct {
+	SongID uuid.UUID `json:"song_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// Each active player once per song, even if they play two parts.
+func (q *Queries) ListActivePlayersOfSongs(ctx context.Context, songIds []uuid.UUID) ([]ListActivePlayersOfSongsRow, error) {
+	rows, err := q.db.Query(ctx, listActivePlayersOfSongs, songIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActivePlayersOfSongsRow{}
+	for rows.Next() {
+		var i ListActivePlayersOfSongsRow
+		if err := rows.Scan(&i.SongID, &i.UserID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEventsToSchedule = `-- name: ListEventsToSchedule :many
+SELECT id, rehearsal_start_date, dress_rehearsal_date, performance_date, weekend_rehearsals
+FROM events
+WHERE status = 'ACTIVE'
+  AND songs_published_at IS NOT NULL
+  AND rehearsal_start_date <= $1
+  AND performance_date > $2
+ORDER BY id
+`
+
+type ListEventsToScheduleParams struct {
+	WeekEnd   time.Time `json:"week_end"`
+	WeekStart time.Time `json:"week_start"`
+}
+
+type ListEventsToScheduleRow struct {
+	ID                 uuid.UUID  `json:"id"`
+	RehearsalStartDate time.Time  `json:"rehearsal_start_date"`
+	DressRehearsalDate *time.Time `json:"dress_rehearsal_date"`
+	PerformanceDate    time.Time  `json:"performance_date"`
+	WeekendRehearsals  bool       `json:"weekend_rehearsals"`
+}
+
+// Active events with an announced song list whose rehearsal days (from the
+// first rehearsal to the day before the performance) touch the week.
+func (q *Queries) ListEventsToSchedule(ctx context.Context, arg ListEventsToScheduleParams) ([]ListEventsToScheduleRow, error) {
+	rows, err := q.db.Query(ctx, listEventsToSchedule, arg.WeekEnd, arg.WeekStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventsToScheduleRow{}
+	for rows.Next() {
+		var i ListEventsToScheduleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RehearsalStartDate,
+			&i.DressRehearsalDate,
+			&i.PerformanceDate,
+			&i.WeekendRehearsals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSongsOfEvents = `-- name: ListSongsOfEvents :many
+SELECT id, event_id, important
+FROM songs
+WHERE event_id = ANY($1::uuid[])
+ORDER BY id
+`
+
+type ListSongsOfEventsRow struct {
+	ID        uuid.UUID `json:"id"`
+	EventID   uuid.UUID `json:"event_id"`
+	Important bool      `json:"important"`
+}
+
+func (q *Queries) ListSongsOfEvents(ctx context.Context, eventIds []uuid.UUID) ([]ListSongsOfEventsRow, error) {
+	rows, err := q.db.Query(ctx, listSongsOfEvents, eventIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSongsOfEventsRow{}
+	for rows.Next() {
+		var i ListSongsOfEventsRow
+		if err := rows.Scan(&i.ID, &i.EventID, &i.Important); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveScheduleSettings = `-- name: SaveScheduleSettings :one

@@ -2,11 +2,20 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/availability"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 )
+
+// ErrWeekNotLocked: the week's free time can still change (before Monday
+// 06:00 Bangkok), so its schedule cannot be made yet.
+var ErrWeekNotLocked = errors.New("schedule: week not locked yet")
 
 // Rules for the scheduler settings (Phase 0: "System Settings" is the
 // ADMIN's; decided 2026-12-23):
@@ -22,15 +31,27 @@ type store interface {
 	LoadSettings(ctx context.Context) (s Settings, updatedAt time.Time, found bool, err error)
 	SaveSettings(ctx context.Context, s Settings) (time.Time, error)
 	DeleteSettings(ctx context.Context) error
+	InTx(ctx context.Context, fn func(tx txStore) error) error
+}
+
+// txStore is what generating a week needs, inside one transaction.
+type txStore interface {
+	// ClaimWeek records that the week is being made; false means it was
+	// made already (a second call waits for the first one to commit).
+	ClaimWeek(ctx context.Context, weekStart event.Date) (bool, error)
+	WeekData(ctx context.Context, weekStart event.Date) (WeekData, error)
+	AddSessions(ctx context.Context, weekStart event.Date, sessions []PlannedSession) error
+	WeekSummary(ctx context.Context, weekStart event.Date) (WeekSummary, error)
 }
 
 type Service struct {
 	store  store
+	now    func() time.Time
 	logger *slog.Logger
 }
 
 func NewService(s store, logger *slog.Logger) *Service {
-	return &Service{store: s, logger: logger}
+	return &Service{store: s, now: time.Now, logger: logger}
 }
 
 // SettingsView is what the settings page shows: the values in use, the
@@ -102,4 +123,100 @@ func (s *Service) view(ctx context.Context) (SettingsView, error) {
 		v.Settings, v.Customized, v.UpdatedAt = saved, true, &at
 	}
 	return v, nil
+}
+
+// WeekSummary describes a week whose schedule has been made.
+type WeekSummary struct {
+	WeekStart   event.Date `json:"week_start"`
+	GeneratedAt time.Time  `json:"generated_at"`
+	Sessions    int        `json:"sessions"`
+}
+
+// GenerateResult is the answer to the weekly job.
+type GenerateResult struct {
+	WeekSummary
+	// Created: this call made the schedule; false means it existed already
+	// and nothing changed.
+	Created bool `json:"created"`
+}
+
+// GenerateWeek makes the schedule of the current week (Bangkok time). It
+// is called by the scheduled job on Monday at 06:00, when the week's free
+// time locks, and is idempotent: once a week is made, calling again only
+// reports it. The week, its sessions and who attends them are written in
+// one transaction, so a failure leaves nothing half made and a retry
+// starts over.
+func (s *Service) GenerateWeek(ctx context.Context) (GenerateResult, error) {
+	now := s.now()
+	weekStart := availability.MondayOf(event.DateIn(now, event.Bangkok))
+	if now.Before(availability.LockedAt(weekStart)) {
+		return GenerateResult{}, ErrWeekNotLocked
+	}
+	settings, err := s.Current(ctx)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+
+	var res GenerateResult
+	var songs, unscheduled int
+	err = s.store.InTx(ctx, func(tx txStore) error {
+		claimed, err := tx.ClaimWeek(ctx, weekStart)
+		if err != nil {
+			return err
+		}
+		if claimed {
+			data, err := tx.WeekData(ctx, weekStart)
+			if err != nil {
+				return err
+			}
+			in := buildInput(weekStart, data, settings)
+			sessions := Plan(in)
+			if err := tx.AddSessions(ctx, weekStart, datedSessions(weekStart, sessions)); err != nil {
+				return err
+			}
+			songs, unscheduled = countSongs(in.Songs, sessions)
+		}
+		sum, err := tx.WeekSummary(ctx, weekStart)
+		if err != nil {
+			return err
+		}
+		res = GenerateResult{WeekSummary: sum, Created: claimed}
+		return nil
+	})
+	if err != nil {
+		return GenerateResult{}, err
+	}
+
+	if res.Created {
+		s.logger.InfoContext(ctx, "weekly schedule generated",
+			slog.String("week_start", weekStart.String()),
+			slog.Int("sessions", res.Sessions),
+			slog.Int("songs", songs),
+			slog.Int("songs_without_session", unscheduled),
+		)
+	} else {
+		s.logger.InfoContext(ctx, "weekly schedule already generated",
+			slog.String("week_start", weekStart.String()),
+		)
+	}
+	return res, nil
+}
+
+// countSongs counts the songs that could rehearse this week (players and
+// at least one allowed day) and how many of them got no session.
+func countSongs(songs []Song, sessions []Session) (total, without int) {
+	booked := map[uuid.UUID]bool{}
+	for _, s := range sessions {
+		booked[s.SongID] = true
+	}
+	for _, sg := range songs {
+		if len(sg.Players) == 0 || sg.Days == ([DaysPerWeek]bool{}) {
+			continue
+		}
+		total++
+		if !booked[sg.ID] {
+			without++
+		}
+	}
+	return total, without
 }

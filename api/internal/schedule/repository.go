@@ -6,18 +6,22 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 )
 
 // Repository is the only layer of this package that talks to sqlc.
 type Repository struct {
-	q *db.Queries
+	pool *pgxpool.Pool
+	q    *db.Queries
 }
 
-func NewRepository(q *db.Queries) *Repository {
-	return &Repository{q: q}
+func NewRepository(pool *pgxpool.Pool, q *db.Queries) *Repository {
+	return &Repository{pool: pool, q: q}
 }
 
 // LoadSettings returns the saved settings; found is false when the ADMIN
@@ -71,4 +75,168 @@ func toSettings(row db.ScheduleSetting) Settings {
 		Thresholds: Thresholds{Normal: row.ThresholdNormal, Important: row.ThresholdImportant},
 		Limits:     Limits{PerWeek: int(row.SessionsPerWeek), PerDay: int(row.SessionsPerDay)},
 	}
+}
+
+func (r *Repository) InTx(ctx context.Context, fn func(tx txStore) error) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	// Rollback after Commit is a no-op, so this is safe on every path.
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := fn(txRepository{q: r.q.WithTx(tx)}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// txRepository is the txStore handed to InTx callbacks.
+type txRepository struct {
+	q *db.Queries
+}
+
+func (t txRepository) ClaimWeek(ctx context.Context, weekStart event.Date) (bool, error) {
+	n, err := t.q.ClaimScheduleWeek(ctx, weekStart.Time())
+	if err != nil {
+		return false, fmt.Errorf("claim schedule week: %w", err)
+	}
+	return n == 1, nil
+}
+
+func (t txRepository) WeekSummary(ctx context.Context, weekStart event.Date) (WeekSummary, error) {
+	row, err := t.q.GetScheduleWeekSummary(ctx, weekStart.Time())
+	if err != nil {
+		return WeekSummary{}, fmt.Errorf("get schedule week: %w", err)
+	}
+	return WeekSummary{
+		WeekStart:   event.DateFromDB(row.WeekStart),
+		GeneratedAt: row.GeneratedAt,
+		Sessions:    int(row.Sessions),
+	}, nil
+}
+
+// WeekData reads what one week's schedule is built from. Songs, players and
+// free time come only from events that may rehearse during the week.
+func (t txRepository) WeekData(ctx context.Context, weekStart event.Date) (WeekData, error) {
+	d := WeekData{Players: map[uuid.UUID][]uuid.UUID{}, Earlier: map[uuid.UUID]int{}}
+
+	events, err := t.q.ListEventsToSchedule(ctx, db.ListEventsToScheduleParams{
+		WeekStart: weekStart.Time(), WeekEnd: addDays(weekStart, DaysPerWeek-1).Time(),
+	})
+	if err != nil {
+		return WeekData{}, fmt.Errorf("list events to schedule: %w", err)
+	}
+	eventIDs := make([]uuid.UUID, 0, len(events))
+	for _, e := range events {
+		ed := EventDates{
+			ID:                e.ID,
+			RehearsalStart:    event.DateFromDB(e.RehearsalStartDate),
+			Performance:       event.DateFromDB(e.PerformanceDate),
+			WeekendRehearsals: e.WeekendRehearsals,
+		}
+		if e.DressRehearsalDate != nil {
+			dress := event.DateFromDB(*e.DressRehearsalDate)
+			ed.DressRehearsal = &dress
+		}
+		d.Events = append(d.Events, ed)
+		eventIDs = append(eventIDs, e.ID)
+	}
+
+	rooms, err := t.q.ListRooms(ctx, false)
+	if err != nil {
+		return WeekData{}, fmt.Errorf("list rooms: %w", err)
+	}
+	for _, rm := range rooms {
+		d.Rooms = append(d.Rooms, rm.ID)
+	}
+	if len(eventIDs) == 0 {
+		return d, nil
+	}
+
+	songs, err := t.q.ListSongsOfEvents(ctx, eventIDs)
+	if err != nil {
+		return WeekData{}, fmt.Errorf("list songs: %w", err)
+	}
+	songIDs := make([]uuid.UUID, 0, len(songs))
+	for _, sg := range songs {
+		d.Songs = append(d.Songs, SongToSchedule{ID: sg.ID, EventID: sg.EventID, Important: sg.Important})
+		songIDs = append(songIDs, sg.ID)
+	}
+	if len(songIDs) == 0 {
+		return d, nil
+	}
+
+	players, err := t.q.ListActivePlayersOfSongs(ctx, songIDs)
+	if err != nil {
+		return WeekData{}, fmt.Errorf("list song players: %w", err)
+	}
+	seen := map[uuid.UUID]bool{}
+	var userIDs []uuid.UUID
+	for _, p := range players {
+		d.Players[p.SongID] = append(d.Players[p.SongID], p.UserID)
+		if !seen[p.UserID] {
+			seen[p.UserID] = true
+			userIDs = append(userIDs, p.UserID)
+		}
+	}
+
+	earlier, err := t.q.CountEarlierSessions(ctx, db.CountEarlierSessionsParams{
+		SongIds: songIDs, WeekStart: weekStart.Time(),
+	})
+	if err != nil {
+		return WeekData{}, fmt.Errorf("count earlier sessions: %w", err)
+	}
+	for _, e := range earlier {
+		d.Earlier[e.SongID] = int(e.Sessions)
+	}
+
+	if len(userIDs) == 0 {
+		return d, nil
+	}
+	ranges, err := t.q.ListAvailabilityRanges(ctx, db.ListAvailabilityRangesParams{
+		UserIds:  userIDs,
+		FromDate: weekStart.Time(),
+		ToDate:   addDays(weekStart, DaysPerWeek-1).Time(),
+	})
+	if err != nil {
+		return WeekData{}, fmt.Errorf("list availability ranges: %w", err)
+	}
+	for _, rg := range ranges {
+		d.Free = append(d.Free, FreeRange{
+			UserID: rg.UserID,
+			Date:   event.DateFromDB(rg.Date),
+			Range:  Range{Start: int(rg.StartMinute), End: int(rg.EndMinute)},
+		})
+	}
+	return d, nil
+}
+
+func (t txRepository) AddSessions(ctx context.Context, weekStart event.Date, sessions []PlannedSession) error {
+	for _, s := range sessions {
+		id, err := t.q.AddRehearsalSession(ctx, db.AddRehearsalSessionParams{
+			WeekStart:   weekStart.Time(),
+			SongID:      s.SongID,
+			EventID:     s.EventID,
+			RoomID:      s.RoomID,
+			Date:        s.Date.Time(),
+			StartMinute: int16(s.Time.Start),
+			EndMinute:   int16(s.Time.End),
+			Players:     int16(s.Players),
+			Score:       s.Score,
+		})
+		if err != nil {
+			return fmt.Errorf("add rehearsal session: %w", err)
+		}
+		for _, userID := range s.Attendees {
+			err := t.q.AddSessionAttendee(ctx, db.AddSessionAttendeeParams{SessionID: id, UserID: userID})
+			if err != nil {
+				return fmt.Errorf("add session attendee: %w", err)
+			}
+		}
+	}
+	return nil
 }

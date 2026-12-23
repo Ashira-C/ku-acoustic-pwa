@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -18,19 +19,28 @@ type service interface {
 	GetSettings(ctx context.Context, actor auth.Principal) (SettingsView, error)
 	SaveSettings(ctx context.Context, actor auth.Principal, in Settings) (SettingsView, error)
 	ResetSettings(ctx context.Context, actor auth.Principal) (SettingsView, error)
+	GenerateWeek(ctx context.Context) (GenerateResult, error)
 }
+
+// JobKeyHeader carries the shared secret of the scheduled job.
+const JobKeyHeader = "X-Scheduler-Key"
 
 type Handler struct {
 	svc    service
+	jobKey string
 	logger *slog.Logger
 }
 
-func NewHandler(svc service, logger *slog.Logger) *Handler {
-	return &Handler{svc: svc, logger: logger}
+// NewHandler: jobKey is the secret the scheduled job (GitHub Actions) sends
+// in X-Scheduler-Key. When it is empty the job route is not mounted at all.
+func NewHandler(svc service, jobKey string, logger *slog.Logger) *Handler {
+	return &Handler{svc: svc, jobKey: jobKey, logger: logger}
 }
 
-// RegisterRoutes mounts /schedule. Reading the settings needs the
-// management team; changing or resetting them needs the ADMIN.
+// RegisterRoutes mounts /schedule and /jobs. Reading the settings needs the
+// management team; changing or resetting them needs the ADMIN. The weekly
+// job has no member behind it, so it proves itself with the shared key
+// instead of an access token.
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFunc) {
 	manager := auth.RequireRole(auth.RoleManager)
 	admin := auth.RequireRole(auth.RoleAdmin)
@@ -39,6 +49,30 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFun
 	g.GET("/settings", manager, h.getSettings)
 	g.PUT("/settings", admin, h.saveSettings)
 	g.DELETE("/settings", admin, h.resetSettings)
+
+	if h.jobKey != "" {
+		rg.POST("/jobs/weekly-schedule", h.requireJobKey, h.generateWeek)
+	}
+}
+
+// requireJobKey compares in constant time, so the key cannot be guessed
+// from how long a wrong one takes to be refused.
+func (h *Handler) requireJobKey(c *gin.Context) {
+	got := c.GetHeader(JobKeyHeader)
+	if subtle.ConstantTimeCompare([]byte(got), []byte(h.jobKey)) != 1 {
+		httpx.Error(c, http.StatusUnauthorized, "unauthorized", "missing or invalid scheduler key")
+		return
+	}
+	c.Next()
+}
+
+func (h *Handler) generateWeek(c *gin.Context) {
+	res, err := h.svc.GenerateWeek(c.Request.Context())
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
 func (h *Handler) getSettings(c *gin.Context) {
@@ -156,6 +190,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		httpx.Error(c, http.StatusBadRequest, "invalid_input", verr.Error())
 	case errors.Is(err, auth.ErrForbidden):
 		httpx.Error(c, http.StatusForbidden, "forbidden", "you do not have permission to do this")
+	case errors.Is(err, ErrWeekNotLocked):
+		httpx.Error(c, http.StatusConflict, "week_not_locked", "this week's free time is not locked yet (Monday 06:00 Bangkok)")
 	default:
 		httpx.InternalError(c, h.logger, err)
 	}

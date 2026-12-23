@@ -41,6 +41,11 @@ func (f *fakeService) ResetSettings(context.Context, auth.Principal) (SettingsVi
 	return SettingsView{}, f.err
 }
 
+func (f *fakeService) GenerateWeek(context.Context) (GenerateResult, error) {
+	f.called = "GenerateWeek"
+	return GenerateResult{Created: true}, f.err
+}
+
 type testServer struct {
 	t      *testing.T
 	access *auth.AccessTokens
@@ -48,14 +53,20 @@ type testServer struct {
 	router *gin.Engine
 }
 
+const testJobKey = "test-scheduler-key-at-least-32-bytes!"
+
 func newTestServer(t *testing.T, svcErr error) *testServer {
+	return newTestServerWithKey(t, svcErr, testJobKey)
+}
+
+func newTestServerWithKey(t *testing.T, svcErr error, jobKey string) *testServer {
 	gin.SetMode(gin.TestMode)
 	access, err := auth.NewAccessTokens("schedule-handler-test-secret-32-bytes", 15*time.Minute)
 	require.NoError(t, err)
 
 	svc := &fakeService{err: svcErr}
 	r := gin.New()
-	NewHandler(svc, slog.New(slog.NewTextHandler(io.Discard, nil))).
+	NewHandler(svc, jobKey, slog.New(slog.NewTextHandler(io.Discard, nil))).
 		RegisterRoutes(r.Group("/api/v1"), auth.RequireAuth(access))
 	return &testServer{t: t, access: access, svc: svc, router: r}
 }
@@ -175,4 +186,62 @@ func TestErrorCodes(t *testing.T) {
 			assert.Equal(t, tt.wantCode, errCode)
 		})
 	}
+}
+
+const jobPath = "/api/v1/jobs/weekly-schedule"
+
+func (s *testServer) job(key string) (int, string) {
+	req := httptest.NewRequest(http.MethodPost, jobPath, nil)
+	if key != "" {
+		req.Header.Set(JobKeyHeader, key)
+	}
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, req)
+	var resp struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	return w.Code, resp.Error.Code
+}
+
+func TestWeeklyJobKey(t *testing.T) {
+	s := newTestServer(t, nil)
+
+	code, errCode := s.job("")
+	assert.Equal(t, http.StatusUnauthorized, code)
+	assert.Equal(t, "unauthorized", errCode)
+	code, _ = s.job("wrong-key")
+	assert.Equal(t, http.StatusUnauthorized, code)
+	code, _ = s.job(testJobKey[:len(testJobKey)-1])
+	assert.Equal(t, http.StatusUnauthorized, code, "a prefix of the key is not the key")
+	assert.Empty(t, s.svc.called)
+
+	code, _ = s.job(testJobKey)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "GenerateWeek", s.svc.called)
+}
+
+func TestWeeklyJobNeedsNoAccessToken(t *testing.T) {
+	s := newTestServer(t, nil)
+	tok, _, err := s.access.Issue(auth.Principal{UserID: uuid.New(), Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, jobPath, nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "even the ADMIN's token does not replace the key")
+}
+
+func TestWeeklyJobDisabledWithoutKey(t *testing.T) {
+	s := newTestServerWithKey(t, nil, "")
+	code, _ := s.job("")
+	assert.Equal(t, http.StatusNotFound, code, "route not mounted")
+	assert.Empty(t, s.svc.called)
+}
+
+func TestWeeklyJobNotLocked(t *testing.T) {
+	s := newTestServer(t, ErrWeekNotLocked)
+	code, errCode := s.job(testJobKey)
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, "week_not_locked", errCode)
 }

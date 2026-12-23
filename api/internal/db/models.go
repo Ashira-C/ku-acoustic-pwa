@@ -194,6 +194,25 @@ type RefreshToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type RehearsalSession struct {
+	ID          uuid.UUID `json:"id"`
+	WeekStart   time.Time `json:"week_start"`
+	SongID      uuid.UUID `json:"song_id"`
+	EventID     uuid.UUID `json:"event_id"`
+	RoomID      uuid.UUID `json:"room_id"`
+	Date        time.Time `json:"date"`
+	StartMinute int16     `json:"start_minute"`
+	EndMinute   int16     `json:"end_minute"`
+	Players     int16     `json:"players"`
+	Score       float64   `json:"score"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type RehearsalSessionAttendee struct {
+	SessionID uuid.UUID `json:"session_id"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
 type Room struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
@@ -213,6 +232,11 @@ type ScheduleSetting struct {
 	SessionsPerWeek    int16     `json:"sessions_per_week"`
 	SessionsPerDay     int16     `json:"sessions_per_day"`
 	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type ScheduleWeek struct {
+	WeekStart   time.Time `json:"week_start"`
+	GeneratedAt time.Time `json:"generated_at"`
 }
 
 type Song struct {

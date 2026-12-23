@@ -90,7 +90,11 @@ func run() error {
 	songHandler := song.NewHandler(song.NewService(song.NewRepository(pool, queries), eventService, logger), logger)
 	availabilityHandler := availability.NewHandler(availability.NewService(availability.NewRepository(pool, queries), logger), logger)
 	roomHandler := room.NewHandler(room.NewService(room.NewRepository(queries), logger), logger)
-	scheduleHandler := schedule.NewHandler(schedule.NewService(schedule.NewRepository(queries), logger), logger)
+	scheduleHandler := schedule.NewHandler(
+		schedule.NewService(schedule.NewRepository(pool, queries), logger), cfg.SchedulerKey, logger)
+	if cfg.SchedulerKey == "" {
+		logger.Warn("SCHEDULER_KEY is not set: the weekly schedule job endpoint is off")
+	}
 
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,

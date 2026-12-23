@@ -26,17 +26,42 @@ type fakeStore struct {
 
 	data     WeekData
 	weeks    map[event.Date][]PlannedSession
+	issues   map[event.Date][]Issue
 	failAdd  error
 	dataRead int
 }
 
 func (f *fakeStore) InTx(_ context.Context, fn func(tx txStore) error) error {
-	before := maps.Clone(f.weeks)
+	weeks, issues := maps.Clone(f.weeks), maps.Clone(f.issues)
 	if err := fn(f); err != nil {
-		f.weeks = before
+		f.weeks, f.issues = weeks, issues
 		return err
 	}
 	return nil
+}
+
+func (f *fakeStore) AddIssues(_ context.Context, weekStart event.Date, issues []Issue) error {
+	if f.issues == nil {
+		f.issues = map[event.Date][]Issue{}
+	}
+	f.issues[weekStart] = append(f.issues[weekStart], issues...)
+	return nil
+}
+
+func (f *fakeStore) MadeWeek(ctx context.Context, weekStart event.Date) (WeekSummary, bool, error) {
+	if _, ok := f.weeks[weekStart]; !ok {
+		return WeekSummary{}, false, nil
+	}
+	sum, err := f.WeekSummary(ctx, weekStart)
+	return sum, true, err
+}
+
+func (f *fakeStore) WeekIssues(_ context.Context, weekStart event.Date) ([]IssueView, error) {
+	out := []IssueView{}
+	for _, is := range f.issues[weekStart] {
+		out = append(out, IssueView{Kind: is.Kind, SongID: is.SongID, EventID: is.EventID})
+	}
+	return out, nil
 }
 
 func (f *fakeStore) ClaimWeek(_ context.Context, weekStart event.Date) (bool, error) {
@@ -64,7 +89,12 @@ func (f *fakeStore) AddSessions(_ context.Context, weekStart event.Date, ss []Pl
 }
 
 func (f *fakeStore) WeekSummary(_ context.Context, weekStart event.Date) (WeekSummary, error) {
-	return WeekSummary{WeekStart: weekStart, GeneratedAt: time.Unix(0, 0), Sessions: len(f.weeks[weekStart])}, nil
+	return WeekSummary{
+		WeekStart:   weekStart,
+		GeneratedAt: time.Unix(0, 0),
+		Sessions:    len(f.weeks[weekStart]),
+		Issues:      len(f.issues[weekStart]),
+	}, nil
 }
 
 func (f *fakeStore) LoadSettings(context.Context) (Settings, time.Time, bool, error) {
@@ -293,15 +323,85 @@ func TestGenerateWeekUsesSavedSettings(t *testing.T) {
 	assert.Equal(t, 1, res.Sessions, "one a week, as saved (the default would give two)")
 }
 
-func TestCountSongs(t *testing.T) {
-	a, b, c := uuid.New(), uuid.New(), uuid.New()
-	weekdaysOnly := [DaysPerWeek]bool{true, true, true, true, true}
-	songs := []Song{
-		{ID: a, Players: []uuid.UUID{uuid.New()}, Days: weekdaysOnly},
-		{ID: b, Players: []uuid.UUID{uuid.New()}, Days: weekdaysOnly},
-		{ID: c, Players: []uuid.UUID{uuid.New()}}, // no day to rehearse on this week
+func TestGenerateWeekStoresIssues(t *testing.T) {
+	svc, st := newService()
+	st.data = weekWithOneSong()
+	st.data.Free = nil // nobody filled in this week: the song gets no session
+	svc.now = func() time.Time { return at(11, 6, 0) }
+
+	res, err := svc.GenerateWeek(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Sessions)
+	assert.Equal(t, 1, res.Issues)
+	require.Len(t, st.issues[week], 1)
+	assert.Equal(t, IssueSongUnscheduled, st.issues[week][0].Kind)
+	assert.Equal(t, st.data.Songs[0].ID, *st.issues[week][0].SongID)
+}
+
+func TestWeekStatus(t *testing.T) {
+	tests := []struct {
+		name     string
+		now      time.Time
+		generate bool
+		week     string
+		want     WeekState
+	}{
+		{"Sunday before: next week not locked", at(10, 20, 0), false, "2027-01-11", WeekNotLocked},
+		{"Monday 05:59: not locked", at(11, 5, 59), false, "", WeekNotLocked},
+		{"Monday 06:30: job may still be running", at(11, 6, 30), false, "", WeekWaiting},
+		{"Monday 07:00: should exist by now", at(11, 7, 0), false, "", WeekMissing},
+		{"Thursday, never made", at(14, 12, 0), false, "", WeekMissing},
+		{"made", at(11, 6, 1), true, "", WeekGenerated},
+		{"any day of the week works", at(14, 12, 0), true, "2027-01-16", WeekGenerated},
 	}
-	total, without := countSongs(songs, []Session{{SongID: a}, {SongID: a}})
-	assert.Equal(t, 2, total)
-	assert.Equal(t, 1, without)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, st := newService()
+			st.data = weekWithOneSong()
+			if tt.generate {
+				svc.now = func() time.Time { return at(11, 6, 0) }
+				_, err := svc.GenerateWeek(ctx)
+				require.NoError(t, err)
+			}
+			svc.now = func() time.Time { return tt.now }
+
+			got, err := svc.WeekStatus(ctx, manager, tt.week)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.State)
+			assert.Equal(t, week, got.WeekStart)
+			assert.True(t, got.LocksAt.Equal(at(11, 6, 0)), "locks Monday 06:00 Bangkok")
+			if tt.want == WeekGenerated {
+				require.NotNil(t, got.GeneratedAt)
+				assert.Equal(t, 1, got.Sessions)
+			} else {
+				assert.Nil(t, got.GeneratedAt)
+			}
+			assert.NotNil(t, got.Issues, "always a list, never null")
+		})
+	}
+}
+
+func TestWeekStatusListsIssues(t *testing.T) {
+	svc, st := newService()
+	st.data = weekWithOneSong()
+	st.data.Rooms = nil
+	svc.now = func() time.Time { return at(11, 6, 0) }
+	_, err := svc.GenerateWeek(ctx)
+	require.NoError(t, err)
+
+	got, err := svc.WeekStatus(ctx, manager, "")
+	require.NoError(t, err)
+	require.Len(t, got.Issues, 1)
+	assert.Equal(t, IssueNoRooms, got.Issues[0].Kind)
+}
+
+func TestWeekStatusRules(t *testing.T) {
+	svc, _ := newService()
+	_, err := svc.WeekStatus(ctx, member, "")
+	assert.ErrorIs(t, err, auth.ErrForbidden)
+
+	var verr *ValidationError
+	_, err = svc.WeekStatus(ctx, manager, "13/01/2027")
+	require.ErrorAs(t, err, &verr)
+	assert.Equal(t, "week", verr.Field)
 }

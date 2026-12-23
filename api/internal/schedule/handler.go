@@ -20,6 +20,7 @@ type service interface {
 	SaveSettings(ctx context.Context, actor auth.Principal, in Settings) (SettingsView, error)
 	ResetSettings(ctx context.Context, actor auth.Principal) (SettingsView, error)
 	GenerateWeek(ctx context.Context) (GenerateResult, error)
+	WeekStatus(ctx context.Context, actor auth.Principal, rawWeek string) (WeekStatus, error)
 }
 
 // JobKeyHeader carries the shared secret of the scheduled job.
@@ -37,8 +38,9 @@ func NewHandler(svc service, jobKey string, logger *slog.Logger) *Handler {
 	return &Handler{svc: svc, jobKey: jobKey, logger: logger}
 }
 
-// RegisterRoutes mounts /schedule and /jobs. Reading the settings needs the
-// management team; changing or resetting them needs the ADMIN. The weekly
+// RegisterRoutes mounts /schedule and /jobs. Reading the settings and a
+// week's status needs the management team; changing or resetting the
+// settings needs the ADMIN. The weekly
 // job has no member behind it, so it proves itself with the shared key
 // instead of an access token.
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFunc) {
@@ -49,10 +51,24 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFun
 	g.GET("/settings", manager, h.getSettings)
 	g.PUT("/settings", admin, h.saveSettings)
 	g.DELETE("/settings", admin, h.resetSettings)
+	g.GET("/weeks/status", manager, h.weekStatus)
 
 	if h.jobKey != "" {
 		rg.POST("/jobs/weekly-schedule", h.requireJobKey, h.generateWeek)
 	}
+}
+
+func (h *Handler) weekStatus(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	st, err := h.svc.WeekStatus(c.Request.Context(), actor, c.Query("week"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": st})
 }
 
 // requireJobKey compares in constant time, so the key cannot be guessed

@@ -77,6 +77,35 @@ func toSettings(row db.ScheduleSetting) Settings {
 	}
 }
 
+func (r *Repository) MadeWeek(ctx context.Context, weekStart event.Date) (WeekSummary, bool, error) {
+	row, err := r.q.GetScheduleWeekSummary(ctx, weekStart.Time())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WeekSummary{}, false, nil
+	}
+	if err != nil {
+		return WeekSummary{}, false, fmt.Errorf("get schedule week: %w", err)
+	}
+	return toSummary(row), true, nil
+}
+
+func (r *Repository) WeekIssues(ctx context.Context, weekStart event.Date) ([]IssueView, error) {
+	rows, err := r.q.ListScheduleIssues(ctx, weekStart.Time())
+	if err != nil {
+		return nil, fmt.Errorf("list schedule issues: %w", err)
+	}
+	out := make([]IssueView, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, IssueView{
+			Kind:       IssueKind(row.Kind),
+			SongID:     row.SongID,
+			SongTitle:  row.SongTitle,
+			EventID:    row.EventID,
+			EventTitle: row.EventTitle,
+		})
+	}
+	return out, nil
+}
+
 func (r *Repository) InTx(ctx context.Context, fn func(tx txStore) error) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -112,11 +141,31 @@ func (t txRepository) WeekSummary(ctx context.Context, weekStart event.Date) (We
 	if err != nil {
 		return WeekSummary{}, fmt.Errorf("get schedule week: %w", err)
 	}
+	return toSummary(row), nil
+}
+
+func toSummary(row db.GetScheduleWeekSummaryRow) WeekSummary {
 	return WeekSummary{
 		WeekStart:   event.DateFromDB(row.WeekStart),
 		GeneratedAt: row.GeneratedAt,
 		Sessions:    int(row.Sessions),
-	}, nil
+		Issues:      int(row.Issues),
+	}
+}
+
+func (t txRepository) AddIssues(ctx context.Context, weekStart event.Date, issues []Issue) error {
+	for _, is := range issues {
+		err := t.q.AddScheduleIssue(ctx, db.AddScheduleIssueParams{
+			WeekStart: weekStart.Time(),
+			Kind:      db.ScheduleIssueKind(is.Kind),
+			SongID:    is.SongID,
+			EventID:   is.EventID,
+		})
+		if err != nil {
+			return fmt.Errorf("add schedule issue: %w", err)
+		}
+	}
+	return nil
 }
 
 // WeekData reads what one week's schedule is built from. Songs, players and

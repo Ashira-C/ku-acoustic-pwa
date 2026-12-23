@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,6 +33,10 @@ type store interface {
 	SaveSettings(ctx context.Context, s Settings) (time.Time, error)
 	DeleteSettings(ctx context.Context) error
 	InTx(ctx context.Context, fn func(tx txStore) error) error
+	// MadeWeek returns the week's summary; found is false while the week
+	// has no schedule.
+	MadeWeek(ctx context.Context, weekStart event.Date) (s WeekSummary, found bool, err error)
+	WeekIssues(ctx context.Context, weekStart event.Date) ([]IssueView, error)
 }
 
 // txStore is what generating a week needs, inside one transaction.
@@ -41,6 +46,7 @@ type txStore interface {
 	ClaimWeek(ctx context.Context, weekStart event.Date) (bool, error)
 	WeekData(ctx context.Context, weekStart event.Date) (WeekData, error)
 	AddSessions(ctx context.Context, weekStart event.Date, sessions []PlannedSession) error
+	AddIssues(ctx context.Context, weekStart event.Date, issues []Issue) error
 	WeekSummary(ctx context.Context, weekStart event.Date) (WeekSummary, error)
 }
 
@@ -130,6 +136,8 @@ type WeekSummary struct {
 	WeekStart   event.Date `json:"week_start"`
 	GeneratedAt time.Time  `json:"generated_at"`
 	Sessions    int        `json:"sessions"`
+	// Issues is how many problems were found (see WeekStatus for the list).
+	Issues int `json:"issues"`
 }
 
 // GenerateResult is the answer to the weekly job.
@@ -158,7 +166,7 @@ func (s *Service) GenerateWeek(ctx context.Context) (GenerateResult, error) {
 	}
 
 	var res GenerateResult
-	var songs, unscheduled int
+	var issues []Issue
 	err = s.store.InTx(ctx, func(tx txStore) error {
 		claimed, err := tx.ClaimWeek(ctx, weekStart)
 		if err != nil {
@@ -174,7 +182,10 @@ func (s *Service) GenerateWeek(ctx context.Context) (GenerateResult, error) {
 			if err := tx.AddSessions(ctx, weekStart, datedSessions(weekStart, sessions)); err != nil {
 				return err
 			}
-			songs, unscheduled = countSongs(in.Songs, sessions)
+			issues = findIssues(in, sessions)
+			if err := tx.AddIssues(ctx, weekStart, issues); err != nil {
+				return err
+			}
 		}
 		sum, err := tx.WeekSummary(ctx, weekStart)
 		if err != nil {
@@ -188,11 +199,17 @@ func (s *Service) GenerateWeek(ctx context.Context) (GenerateResult, error) {
 	}
 
 	if res.Created {
+		kinds := map[IssueKind]int{}
+		for _, is := range issues {
+			kinds[is.Kind]++
+		}
 		s.logger.InfoContext(ctx, "weekly schedule generated",
 			slog.String("week_start", weekStart.String()),
 			slog.Int("sessions", res.Sessions),
-			slog.Int("songs", songs),
-			slog.Int("songs_without_session", unscheduled),
+			slog.Int("issues", len(issues)),
+			slog.Bool("no_rooms", kinds[IssueNoRooms] > 0),
+			slog.Int("songs_unscheduled", kinds[IssueSongUnscheduled]),
+			slog.Int("songs_without_players", kinds[IssueSongWithoutPlayers]),
 		)
 	} else {
 		s.logger.InfoContext(ctx, "weekly schedule already generated",
@@ -202,21 +219,93 @@ func (s *Service) GenerateWeek(ctx context.Context) (GenerateResult, error) {
 	return res, nil
 }
 
-// countSongs counts the songs that could rehearse this week (players and
-// at least one allowed day) and how many of them got no session.
-func countSongs(songs []Song, sessions []Session) (total, without int) {
-	booked := map[uuid.UUID]bool{}
-	for _, s := range sessions {
-		booked[s.SongID] = true
+// WeekState tells the management team whether a week's schedule is there.
+type WeekState string
+
+const (
+	// WeekNotLocked: free time can still change; the schedule comes on
+	// Monday at 06:00.
+	WeekNotLocked WeekState = "NOT_LOCKED"
+	// WeekWaiting: locked, and the job may still be running (GitHub's
+	// scheduled jobs can start late, and Render takes a minute to wake).
+	WeekWaiting WeekState = "WAITING"
+	// WeekMissing: the schedule should exist by now but does not: the job
+	// failed or did not run. The management team arranges the week by hand.
+	WeekMissing WeekState = "MISSING"
+	// WeekGenerated: the schedule exists (it may still have issues).
+	WeekGenerated WeekState = "GENERATED"
+)
+
+// missingAfter: how long after the lock a week without a schedule counts as
+// failed. Long enough for a late GitHub job and Render waking up, short
+// enough that the team still has the whole day (rehearsals are evenings).
+const missingAfter = time.Hour
+
+// IssueView is an issue with the names the management team knows.
+type IssueView struct {
+	Kind       IssueKind  `json:"kind"`
+	SongID     *uuid.UUID `json:"song_id"`
+	SongTitle  *string    `json:"song_title"`
+	EventID    *uuid.UUID `json:"event_id"`
+	EventTitle *string    `json:"event_title"`
+}
+
+// WeekStatus is what the management team sees about one week's schedule.
+type WeekStatus struct {
+	WeekStart   event.Date  `json:"week_start"`
+	LocksAt     time.Time   `json:"locks_at"`
+	State       WeekState   `json:"state"`
+	GeneratedAt *time.Time  `json:"generated_at"`
+	Sessions    int         `json:"sessions"`
+	Issues      []IssueView `json:"issues"`
+}
+
+// WeekStatus reports whether a week's schedule was made and what went
+// wrong (management team). rawWeek is any day of the week; empty means the
+// current week in Bangkok. A failed job leaves no row behind, so "missing"
+// is worked out here from the time rather than recorded by the job.
+func (s *Service) WeekStatus(ctx context.Context, actor auth.Principal, rawWeek string) (WeekStatus, error) {
+	if !actor.Role.AtLeast(auth.RoleManager) {
+		return WeekStatus{}, auth.ErrForbidden
 	}
-	for _, sg := range songs {
-		if len(sg.Players) == 0 || sg.Days == ([DaysPerWeek]bool{}) {
-			continue
-		}
-		total++
-		if !booked[sg.ID] {
-			without++
-		}
+	now := s.now()
+	weekStart, err := parseWeek(rawWeek, now)
+	if err != nil {
+		return WeekStatus{}, err
 	}
-	return total, without
+	locksAt := availability.LockedAt(weekStart)
+	st := WeekStatus{WeekStart: weekStart, LocksAt: locksAt.In(event.Bangkok), Issues: []IssueView{}}
+
+	sum, found, err := s.store.MadeWeek(ctx, weekStart)
+	if err != nil {
+		return WeekStatus{}, err
+	}
+	switch {
+	case found:
+		st.State, st.GeneratedAt, st.Sessions = WeekGenerated, &sum.GeneratedAt, sum.Sessions
+		if st.Issues, err = s.store.WeekIssues(ctx, weekStart); err != nil {
+			return WeekStatus{}, err
+		}
+	case now.Before(locksAt):
+		st.State = WeekNotLocked
+	case now.Before(locksAt.Add(missingAfter)):
+		st.State = WeekWaiting
+	default:
+		st.State = WeekMissing
+	}
+	return st, nil
+}
+
+// parseWeek reads ?week= (any day of the week, YYYY-MM-DD); empty means
+// the current week in Bangkok.
+func parseWeek(raw string, now time.Time) (event.Date, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return availability.MondayOf(event.DateIn(now, event.Bangkok)), nil
+	}
+	d, err := event.ParseDate(raw)
+	if err != nil {
+		return event.Date{}, invalid("week", "must be a date like 2027-01-11")
+	}
+	return availability.MondayOf(d), nil
 }

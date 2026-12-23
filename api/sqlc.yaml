@@ -14,6 +14,14 @@ sql:
         overrides:
           - db_type: "uuid"
             go_type: "github.com/google/uuid.UUID"
+          # Nullable uuid columns (e.g. schedule_issues.song_id): *uuid.UUID
+          # instead of pgtype.UUID, like the other nullable types.
+          - db_type: "uuid"
+            nullable: true
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+              pointer: true
           - db_type: "timestamptz"
             go_type: "time.Time"
           # Nullable columns (e.g. refresh_tokens.revoked_at): *time.Time instead of pgtype.Timestamptz,

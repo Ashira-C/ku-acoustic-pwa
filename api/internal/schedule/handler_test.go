@@ -21,9 +21,10 @@ import (
 
 // fakeService records what the handler passed in and returns err.
 type fakeService struct {
-	err    error
-	called string
-	got    Settings
+	err     error
+	called  string
+	got     Settings
+	gotWeek string
 }
 
 func (f *fakeService) GetSettings(context.Context, auth.Principal) (SettingsView, error) {
@@ -39,6 +40,11 @@ func (f *fakeService) SaveSettings(_ context.Context, _ auth.Principal, in Setti
 func (f *fakeService) ResetSettings(context.Context, auth.Principal) (SettingsView, error) {
 	f.called = "ResetSettings"
 	return SettingsView{}, f.err
+}
+
+func (f *fakeService) WeekStatus(_ context.Context, _ auth.Principal, rawWeek string) (WeekStatus, error) {
+	f.called, f.gotWeek = "WeekStatus", rawWeek
+	return WeekStatus{}, f.err
 }
 
 func (f *fakeService) GenerateWeek(context.Context) (GenerateResult, error) {
@@ -244,4 +250,21 @@ func TestWeeklyJobNotLocked(t *testing.T) {
 	code, errCode := s.job(testJobKey)
 	assert.Equal(t, http.StatusConflict, code)
 	assert.Equal(t, "week_not_locked", errCode)
+}
+
+func TestWeekStatusRoute(t *testing.T) {
+	s := newTestServer(t, nil)
+	code, _ := s.do(http.MethodGet, "/api/v1/schedule/weeks/status?week=2027-01-13", auth.RoleMember, "")
+	assert.Equal(t, http.StatusForbidden, code, "member")
+	assert.Empty(t, s.svc.called)
+
+	code, _ = s.do(http.MethodGet, "/api/v1/schedule/weeks/status?week=2027-01-13", auth.RoleManager, "")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "WeekStatus", s.svc.called)
+	assert.Equal(t, "2027-01-13", s.svc.gotWeek)
+
+	s = newTestServer(t, &ValidationError{Field: "week", Reason: "bad"})
+	code, errCode := s.do(http.MethodGet, "/api/v1/schedule/weeks/status?week=nope", auth.RoleManager, "")
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Equal(t, "invalid_input", errCode)
 }

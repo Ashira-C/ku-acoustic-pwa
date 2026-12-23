@@ -50,6 +50,28 @@ func (q *Queries) AddRehearsalSession(ctx context.Context, arg AddRehearsalSessi
 	return id, err
 }
 
+const addScheduleIssue = `-- name: AddScheduleIssue :exec
+INSERT INTO schedule_issues (week_start, kind, song_id, event_id)
+VALUES ($1, $2, $3, $4)
+`
+
+type AddScheduleIssueParams struct {
+	WeekStart time.Time         `json:"week_start"`
+	Kind      ScheduleIssueKind `json:"kind"`
+	SongID    *uuid.UUID        `json:"song_id"`
+	EventID   *uuid.UUID        `json:"event_id"`
+}
+
+func (q *Queries) AddScheduleIssue(ctx context.Context, arg AddScheduleIssueParams) error {
+	_, err := q.db.Exec(ctx, addScheduleIssue,
+		arg.WeekStart,
+		arg.Kind,
+		arg.SongID,
+		arg.EventID,
+	)
+	return err
+}
+
 const addSessionAttendee = `-- name: AddSessionAttendee :exec
 INSERT INTO rehearsal_session_attendees (session_id, user_id)
 VALUES ($1, $2)
@@ -154,7 +176,8 @@ func (q *Queries) GetScheduleSettings(ctx context.Context) (ScheduleSetting, err
 
 const getScheduleWeekSummary = `-- name: GetScheduleWeekSummary :one
 SELECT w.week_start, w.generated_at,
-       (SELECT count(*) FROM rehearsal_sessions s WHERE s.week_start = w.week_start)::int AS sessions
+       (SELECT count(*) FROM rehearsal_sessions s WHERE s.week_start = w.week_start)::int AS sessions,
+       (SELECT count(*) FROM schedule_issues i WHERE i.week_start = w.week_start)::int AS issues
 FROM schedule_weeks w
 WHERE w.week_start = $1
 `
@@ -163,12 +186,18 @@ type GetScheduleWeekSummaryRow struct {
 	WeekStart   time.Time `json:"week_start"`
 	GeneratedAt time.Time `json:"generated_at"`
 	Sessions    int32     `json:"sessions"`
+	Issues      int32     `json:"issues"`
 }
 
 func (q *Queries) GetScheduleWeekSummary(ctx context.Context, weekStart time.Time) (GetScheduleWeekSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getScheduleWeekSummary, weekStart)
 	var i GetScheduleWeekSummaryRow
-	err := row.Scan(&i.WeekStart, &i.GeneratedAt, &i.Sessions)
+	err := row.Scan(
+		&i.WeekStart,
+		&i.GeneratedAt,
+		&i.Sessions,
+		&i.Issues,
+	)
 	return i, err
 }
 
@@ -247,6 +276,50 @@ func (q *Queries) ListEventsToSchedule(ctx context.Context, arg ListEventsToSche
 			&i.DressRehearsalDate,
 			&i.PerformanceDate,
 			&i.WeekendRehearsals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScheduleIssues = `-- name: ListScheduleIssues :many
+SELECT i.kind, i.song_id, s.title AS song_title, i.event_id, e.title AS event_title
+FROM schedule_issues i
+LEFT JOIN songs s ON s.id = i.song_id
+LEFT JOIN events e ON e.id = i.event_id
+WHERE i.week_start = $1
+ORDER BY i.song_id IS NOT NULL, e.title, s.title, i.id
+`
+
+type ListScheduleIssuesRow struct {
+	Kind       ScheduleIssueKind `json:"kind"`
+	SongID     *uuid.UUID        `json:"song_id"`
+	SongTitle  *string           `json:"song_title"`
+	EventID    *uuid.UUID        `json:"event_id"`
+	EventTitle *string           `json:"event_title"`
+}
+
+// The week-wide issue first, then by event and song title.
+func (q *Queries) ListScheduleIssues(ctx context.Context, weekStart time.Time) ([]ListScheduleIssuesRow, error) {
+	rows, err := q.db.Query(ctx, listScheduleIssues, weekStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScheduleIssuesRow{}
+	for rows.Next() {
+		var i ListScheduleIssuesRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.SongID,
+			&i.SongTitle,
+			&i.EventID,
+			&i.EventTitle,
 		); err != nil {
 			return nil, err
 		}

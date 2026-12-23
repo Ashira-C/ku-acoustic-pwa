@@ -35,7 +35,8 @@ ON CONFLICT (week_start) DO NOTHING;
 
 -- name: GetScheduleWeekSummary :one
 SELECT w.week_start, w.generated_at,
-       (SELECT count(*) FROM rehearsal_sessions s WHERE s.week_start = w.week_start)::int AS sessions
+       (SELECT count(*) FROM rehearsal_sessions s WHERE s.week_start = w.week_start)::int AS sessions,
+       (SELECT count(*) FROM schedule_issues i WHERE i.week_start = w.week_start)::int AS issues
 FROM schedule_weeks w
 WHERE w.week_start = @week_start;
 
@@ -84,3 +85,16 @@ RETURNING id;
 -- name: AddSessionAttendee :exec
 INSERT INTO rehearsal_session_attendees (session_id, user_id)
 VALUES (@session_id, @user_id);
+
+-- name: AddScheduleIssue :exec
+INSERT INTO schedule_issues (week_start, kind, song_id, event_id)
+VALUES (@week_start, @kind, sqlc.narg(song_id), sqlc.narg(event_id));
+
+-- name: ListScheduleIssues :many
+-- The week-wide issue first, then by event and song title.
+SELECT i.kind, i.song_id, s.title AS song_title, i.event_id, e.title AS event_title
+FROM schedule_issues i
+LEFT JOIN songs s ON s.id = i.song_id
+LEFT JOIN events e ON e.id = i.event_id
+WHERE i.week_start = @week_start
+ORDER BY i.song_id IS NOT NULL, e.title, s.title, i.id;

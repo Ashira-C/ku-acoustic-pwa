@@ -54,6 +54,49 @@ func (ns NullEventStatus) Value() (driver.Value, error) {
 	return string(ns.EventStatus), nil
 }
 
+type ScheduleIssueKind string
+
+const (
+	ScheduleIssueKindNOROOMS            ScheduleIssueKind = "NO_ROOMS"
+	ScheduleIssueKindSONGWITHOUTPLAYERS ScheduleIssueKind = "SONG_WITHOUT_PLAYERS"
+	ScheduleIssueKindSONGUNSCHEDULED    ScheduleIssueKind = "SONG_UNSCHEDULED"
+)
+
+func (e *ScheduleIssueKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ScheduleIssueKind(s)
+	case string:
+		*e = ScheduleIssueKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ScheduleIssueKind: %T", src)
+	}
+	return nil
+}
+
+type NullScheduleIssueKind struct {
+	ScheduleIssueKind ScheduleIssueKind `json:"schedule_issue_kind"`
+	Valid             bool              `json:"valid"` // Valid is true if ScheduleIssueKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullScheduleIssueKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.ScheduleIssueKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ScheduleIssueKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullScheduleIssueKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ScheduleIssueKind), nil
+}
+
 type UserRole string
 
 const (
@@ -219,6 +262,14 @@ type Room struct {
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ScheduleIssue struct {
+	ID        uuid.UUID         `json:"id"`
+	WeekStart time.Time         `json:"week_start"`
+	Kind      ScheduleIssueKind `json:"kind"`
+	SongID    *uuid.UUID        `json:"song_id"`
+	EventID   *uuid.UUID        `json:"event_id"`
 }
 
 type ScheduleSetting struct {

@@ -91,7 +91,7 @@ func run() error {
 	availabilityHandler := availability.NewHandler(availability.NewService(availability.NewRepository(pool, queries), logger), logger)
 	roomHandler := room.NewHandler(room.NewService(room.NewRepository(queries), logger), logger)
 	scheduleHandler := schedule.NewHandler(
-		schedule.NewService(schedule.NewRepository(pool, queries), logger), cfg.SchedulerKey, logger)
+		schedule.NewService(schedule.NewRepository(pool, queries), eventService, logger), cfg.SchedulerKey, logger)
 	if cfg.SchedulerKey == "" {
 		logger.Warn("SCHEDULER_KEY is not set: the weekly schedule job endpoint is off")
 	}

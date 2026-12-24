@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 )
 
 // fakeService records what the handler passed in and returns err.
@@ -45,6 +46,11 @@ func (f *fakeService) ResetSettings(context.Context, auth.Principal) (SettingsVi
 func (f *fakeService) WeekStatus(_ context.Context, _ auth.Principal, rawWeek string) (WeekStatus, error) {
 	f.called, f.gotWeek = "WeekStatus", rawWeek
 	return WeekStatus{}, f.err
+}
+
+func (f *fakeService) EventWeek(_ context.Context, _ auth.Principal, _ uuid.UUID, rawWeek string) (EventWeek, error) {
+	f.called, f.gotWeek = "EventWeek", rawWeek
+	return EventWeek{Sessions: []SessionView{}}, f.err
 }
 
 func (f *fakeService) GenerateWeek(context.Context) (GenerateResult, error) {
@@ -267,4 +273,25 @@ func TestWeekStatusRoute(t *testing.T) {
 	code, errCode := s.do(http.MethodGet, "/api/v1/schedule/weeks/status?week=nope", auth.RoleManager, "")
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Equal(t, "invalid_input", errCode)
+}
+
+func TestEventWeekRoute(t *testing.T) {
+	path := "/api/v1/events/" + uuid.New().String() + "/schedule?week=2027-01-13"
+	s := newTestServer(t, nil)
+	code, _ := s.do(http.MethodGet, path, "", "")
+	assert.Equal(t, http.StatusUnauthorized, code)
+
+	code, _ = s.do(http.MethodGet, path, auth.RoleMember, "")
+	assert.Equal(t, http.StatusOK, code, "every member")
+	assert.Equal(t, "EventWeek", s.svc.called)
+	assert.Equal(t, "2027-01-13", s.svc.gotWeek)
+
+	code, errCode := s.do(http.MethodGet, "/api/v1/events/nope/schedule", auth.RoleMember, "")
+	assert.Equal(t, http.StatusNotFound, code)
+	assert.Equal(t, "not_found", errCode)
+
+	s = newTestServer(t, event.ErrNotFound)
+	code, errCode = s.do(http.MethodGet, path, auth.RoleMember, "")
+	assert.Equal(t, http.StatusNotFound, code)
+	assert.Equal(t, "not_found", errCode)
 }

@@ -56,6 +56,26 @@ func (f *fakeStore) MadeWeek(ctx context.Context, weekStart event.Date) (WeekSum
 	return sum, true, err
 }
 
+// EventSessions turns the stored sessions of the event into views (names
+// are left out; the repository joins them).
+func (f *fakeStore) EventSessions(_ context.Context, eventID uuid.UUID, weekStart event.Date) ([]SessionView, error) {
+	out := []SessionView{}
+	for _, ps := range f.weeks[weekStart] {
+		if ps.EventID != eventID {
+			continue
+		}
+		out = append(out, SessionView{
+			Date:    ps.Date,
+			Start:   ClockTime(ps.Time.Start),
+			End:     ClockTime(ps.Time.End),
+			Room:    RoomRef{ID: ps.RoomID},
+			Song:    SongRef{ID: ps.SongID},
+			Players: ps.Players,
+		})
+	}
+	return out, nil
+}
+
 func (f *fakeStore) WeekIssues(_ context.Context, weekStart event.Date) ([]IssueView, error) {
 	out := []IssueView{}
 	for _, is := range f.issues[weekStart] {
@@ -122,9 +142,26 @@ var (
 	admin   = auth.Principal{UserID: uuid.New(), Role: auth.RoleAdmin}
 )
 
+// fakeEvents applies the real visibility rule: members do not see
+// cancelled events.
+type fakeEvents map[uuid.UUID]event.Event
+
+func (f fakeEvents) Get(_ context.Context, actor auth.Principal, id uuid.UUID) (event.Event, error) {
+	e, ok := f[id]
+	if !ok || (e.Cancelled() && !actor.Role.AtLeast(auth.RoleManager)) {
+		return event.Event{}, event.ErrNotFound
+	}
+	return e, nil
+}
+
 func newService() (*Service, *fakeStore) {
-	st := &fakeStore{}
-	return NewService(st, slog.New(slog.NewTextHandler(io.Discard, nil))), st
+	svc, st, _ := newServiceWithEvents()
+	return svc, st
+}
+
+func newServiceWithEvents() (*Service, *fakeStore, fakeEvents) {
+	st, ev := &fakeStore{}, fakeEvents{}
+	return NewService(st, ev, slog.New(slog.NewTextHandler(io.Discard, nil))), st, ev
 }
 
 func customSettings() Settings {
@@ -404,4 +441,75 @@ func TestWeekStatusRules(t *testing.T) {
 	_, err = svc.WeekStatus(ctx, manager, "13/01/2027")
 	require.ErrorAs(t, err, &verr)
 	assert.Equal(t, "week", verr.Field)
+}
+
+func TestEventWeek(t *testing.T) {
+	svc, st, evs := newServiceWithEvents()
+	st.data = weekWithOneSong()
+	evID := st.data.Events[0].ID
+	published := at(1, 12, 0)
+	evs[evID] = event.Event{ID: evID, Status: event.StatusActive, SongsPublishedAt: &published}
+
+	// Before Monday's job: no schedule yet.
+	svc.now = func() time.Time { return at(11, 5, 0) }
+	w, err := svc.EventWeek(ctx, member, evID, "")
+	require.NoError(t, err)
+	assert.False(t, w.Generated)
+	assert.Empty(t, w.Sessions)
+	assert.NotNil(t, w.Sessions, "always a list, never null")
+
+	svc.now = func() time.Time { return at(11, 6, 0) }
+	_, err = svc.GenerateWeek(ctx)
+	require.NoError(t, err)
+
+	w, err = svc.EventWeek(ctx, member, evID, "2027-01-13")
+	require.NoError(t, err)
+	assert.True(t, w.Generated)
+	assert.True(t, w.SongsPublished)
+	assert.Equal(t, week, w.WeekStart)
+	require.Len(t, w.Sessions, 1)
+	assert.Equal(t, "18:00", w.Sessions[0].Start.String())
+	assert.Equal(t, "19:30", w.Sessions[0].End.String())
+
+	next, err := svc.EventWeek(ctx, member, evID, "2027-01-18")
+	require.NoError(t, err)
+	assert.False(t, next.Generated, "next week is not made yet")
+
+	other := uuid.New()
+	evs[other] = event.Event{ID: other, Status: event.StatusActive, SongsPublishedAt: &published}
+	w, err = svc.EventWeek(ctx, member, other, "")
+	require.NoError(t, err)
+	assert.True(t, w.Generated, "the week is made for the whole club")
+	assert.Empty(t, w.Sessions, "but nothing for this event")
+}
+
+func TestEventWeekVisibility(t *testing.T) {
+	svc, st, evs := newServiceWithEvents()
+	st.data = weekWithOneSong()
+	evID := st.data.Events[0].ID
+	evs[evID] = event.Event{ID: evID, Status: event.StatusActive} // songs not announced
+	svc.now = func() time.Time { return at(11, 6, 0) }
+	_, err := svc.GenerateWeek(ctx)
+	require.NoError(t, err)
+
+	w, err := svc.EventWeek(ctx, member, evID, "")
+	require.NoError(t, err)
+	assert.False(t, w.SongsPublished)
+	assert.Empty(t, w.Sessions, "members wait for the announcement")
+
+	w, err = svc.EventWeek(ctx, manager, evID, "")
+	require.NoError(t, err)
+	assert.Len(t, w.Sessions, 1, "the management team always sees it")
+
+	cancelled := evs[evID]
+	cancelled.Status = event.StatusCancelled
+	evs[evID] = cancelled
+	_, err = svc.EventWeek(ctx, member, evID, "")
+	assert.ErrorIs(t, err, event.ErrNotFound)
+	_, err = svc.EventWeek(ctx, member, uuid.New(), "")
+	assert.ErrorIs(t, err, event.ErrNotFound)
+
+	var verr *ValidationError
+	_, err = svc.EventWeek(ctx, member, evID, "next week")
+	assert.ErrorAs(t, err, &verr)
 }

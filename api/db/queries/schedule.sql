@@ -98,3 +98,23 @@ LEFT JOIN songs s ON s.id = i.song_id
 LEFT JOIN events e ON e.id = i.event_id
 WHERE i.week_start = @week_start
 ORDER BY i.song_id IS NOT NULL, e.title, s.title, i.id;
+
+-- name: ListEventSessions :many
+SELECT s.id, s.date, s.start_minute, s.end_minute, s.players,
+       r.id AS room_id, r.name AS room_name,
+       so.id AS song_id, so.title AS song_title, so.important AS song_important
+FROM rehearsal_sessions s
+JOIN rooms r ON r.id = s.room_id
+JOIN songs so ON so.id = s.song_id
+WHERE s.event_id = @event_id
+  AND s.week_start = @week_start
+ORDER BY s.date, s.start_minute, r.name, s.id;
+
+-- name: ListEventSessionAttendees :many
+SELECT a.session_id, u.id AS user_id, u.nickname, u.name, u.status
+FROM rehearsal_session_attendees a
+JOIN rehearsal_sessions s ON s.id = a.session_id
+JOIN users u ON u.id = a.user_id
+WHERE s.event_id = @event_id
+  AND s.week_start = @week_start
+ORDER BY u.nickname, u.name, u.id;

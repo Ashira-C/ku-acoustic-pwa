@@ -106,6 +106,42 @@ func (r *Repository) WeekIssues(ctx context.Context, weekStart event.Date) ([]Is
 	return out, nil
 }
 
+func (r *Repository) EventSessions(ctx context.Context, eventID uuid.UUID, weekStart event.Date) ([]SessionView, error) {
+	arg := db.ListEventSessionsParams{EventID: eventID, WeekStart: weekStart.Time()}
+	rows, err := r.q.ListEventSessions(ctx, arg)
+	if err != nil {
+		return nil, fmt.Errorf("list event sessions: %w", err)
+	}
+	people, err := r.q.ListEventSessionAttendees(ctx, db.ListEventSessionAttendeesParams(arg))
+	if err != nil {
+		return nil, fmt.Errorf("list session attendees: %w", err)
+	}
+	attendees := map[uuid.UUID][]Attendee{}
+	for _, p := range people {
+		attendees[p.SessionID] = append(attendees[p.SessionID], Attendee{
+			UserID: p.UserID, Nickname: p.Nickname, Name: p.Name, Status: string(p.Status),
+		})
+	}
+	out := make([]SessionView, 0, len(rows))
+	for _, row := range rows {
+		a := attendees[row.ID]
+		if a == nil {
+			a = []Attendee{}
+		}
+		out = append(out, SessionView{
+			ID:        row.ID,
+			Date:      event.DateFromDB(row.Date),
+			Start:     ClockTime(row.StartMinute),
+			End:       ClockTime(row.EndMinute),
+			Room:      RoomRef{ID: row.RoomID, Name: row.RoomName},
+			Song:      SongRef{ID: row.SongID, Title: row.SongTitle, Important: row.SongImportant},
+			Players:   int(row.Players),
+			Attendees: a,
+		})
+	}
+	return out, nil
+}
+
 func (r *Repository) InTx(ctx context.Context, fn func(tx txStore) error) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

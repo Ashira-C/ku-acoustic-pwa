@@ -8,8 +8,10 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/httpx"
 )
 
@@ -21,6 +23,7 @@ type service interface {
 	ResetSettings(ctx context.Context, actor auth.Principal) (SettingsView, error)
 	GenerateWeek(ctx context.Context) (GenerateResult, error)
 	WeekStatus(ctx context.Context, actor auth.Principal, rawWeek string) (WeekStatus, error)
+	EventWeek(ctx context.Context, actor auth.Principal, eventID uuid.UUID, rawWeek string) (EventWeek, error)
 }
 
 // JobKeyHeader carries the shared secret of the scheduled job.
@@ -38,9 +41,10 @@ func NewHandler(svc service, jobKey string, logger *slog.Logger) *Handler {
 	return &Handler{svc: svc, jobKey: jobKey, logger: logger}
 }
 
-// RegisterRoutes mounts /schedule and /jobs. Reading the settings and a
-// week's status needs the management team; changing or resetting the
-// settings needs the ADMIN. The weekly
+// RegisterRoutes mounts /schedule, /events/:id/schedule and /jobs. An
+// event's schedule is for every signed-in member; the settings and a week's
+// status need the management team; changing or resetting the settings
+// needs the ADMIN. The weekly
 // job has no member behind it, so it proves itself with the shared key
 // instead of an access token.
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFunc) {
@@ -52,6 +56,8 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFun
 	g.PUT("/settings", admin, h.saveSettings)
 	g.DELETE("/settings", admin, h.resetSettings)
 	g.GET("/weeks/status", manager, h.weekStatus)
+
+	rg.GET("/events/:id/schedule", requireAuth, h.eventWeek)
 
 	if h.jobKey != "" {
 		rg.POST("/jobs/weekly-schedule", h.requireJobKey, h.generateWeek)
@@ -69,6 +75,24 @@ func (h *Handler) weekStatus(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": st})
+}
+
+func (h *Handler) eventWeek(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		httpx.Error(c, http.StatusNotFound, "not_found", "event not found")
+		return
+	}
+	w, err := h.svc.EventWeek(c.Request.Context(), actor, id, c.Query("week"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": w})
 }
 
 // requireJobKey compares in constant time, so the key cannot be guessed
@@ -206,6 +230,8 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		httpx.Error(c, http.StatusBadRequest, "invalid_input", verr.Error())
 	case errors.Is(err, auth.ErrForbidden):
 		httpx.Error(c, http.StatusForbidden, "forbidden", "you do not have permission to do this")
+	case errors.Is(err, event.ErrNotFound):
+		httpx.Error(c, http.StatusNotFound, "not_found", "event not found")
 	case errors.Is(err, ErrWeekNotLocked):
 		httpx.Error(c, http.StatusConflict, "week_not_locked", "this week's free time is not locked yet (Monday 06:00 Bangkok)")
 	default:

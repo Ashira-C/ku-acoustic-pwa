@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/components/auth-provider";
 import { EventFormDialog } from "@/components/events/event-form-dialog";
 import { SignupSection } from "@/components/events/signup-section";
+import { ScheduleSection } from "@/components/schedule/schedule-section";
 import { SongSection } from "@/components/songs/song-section";
 import {
   AlertDialog,
@@ -56,7 +57,7 @@ type Pending = {
 /**
  * Event Detail, in two sections: the event's details on top, and below them
  * the sign-up (while open), the songs and the sign-up list. Once sign-up
- * closes the songs come first; the rehearsal schedule joins in Phase 5.
+ * closes the songs come first, then the weekly rehearsal schedule.
  */
 export default function EventDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -227,11 +228,7 @@ export default function EventDetailPage() {
       ) : (
         <>
           <SongSection event={event} me={user} />
-          {!cancelled && (
-            <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-              ตารางซ้อมของงานนี้จะแสดงที่นี่
-            </p>
-          )}
+          {!cancelled && <ScheduleSection event={event} me={user} />}
           <SignupSection event={event} me={user} />
         </>
       )}

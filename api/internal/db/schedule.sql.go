@@ -236,6 +236,116 @@ func (q *Queries) ListActivePlayersOfSongs(ctx context.Context, songIds []uuid.U
 	return items, nil
 }
 
+const listEventSessionAttendees = `-- name: ListEventSessionAttendees :many
+SELECT a.session_id, u.id AS user_id, u.nickname, u.name, u.status
+FROM rehearsal_session_attendees a
+JOIN rehearsal_sessions s ON s.id = a.session_id
+JOIN users u ON u.id = a.user_id
+WHERE s.event_id = $1
+  AND s.week_start = $2
+ORDER BY u.nickname, u.name, u.id
+`
+
+type ListEventSessionAttendeesParams struct {
+	EventID   uuid.UUID `json:"event_id"`
+	WeekStart time.Time `json:"week_start"`
+}
+
+type ListEventSessionAttendeesRow struct {
+	SessionID uuid.UUID  `json:"session_id"`
+	UserID    uuid.UUID  `json:"user_id"`
+	Nickname  string     `json:"nickname"`
+	Name      string     `json:"name"`
+	Status    UserStatus `json:"status"`
+}
+
+func (q *Queries) ListEventSessionAttendees(ctx context.Context, arg ListEventSessionAttendeesParams) ([]ListEventSessionAttendeesRow, error) {
+	rows, err := q.db.Query(ctx, listEventSessionAttendees, arg.EventID, arg.WeekStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventSessionAttendeesRow{}
+	for rows.Next() {
+		var i ListEventSessionAttendeesRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.UserID,
+			&i.Nickname,
+			&i.Name,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEventSessions = `-- name: ListEventSessions :many
+SELECT s.id, s.date, s.start_minute, s.end_minute, s.players,
+       r.id AS room_id, r.name AS room_name,
+       so.id AS song_id, so.title AS song_title, so.important AS song_important
+FROM rehearsal_sessions s
+JOIN rooms r ON r.id = s.room_id
+JOIN songs so ON so.id = s.song_id
+WHERE s.event_id = $1
+  AND s.week_start = $2
+ORDER BY s.date, s.start_minute, r.name, s.id
+`
+
+type ListEventSessionsParams struct {
+	EventID   uuid.UUID `json:"event_id"`
+	WeekStart time.Time `json:"week_start"`
+}
+
+type ListEventSessionsRow struct {
+	ID            uuid.UUID `json:"id"`
+	Date          time.Time `json:"date"`
+	StartMinute   int16     `json:"start_minute"`
+	EndMinute     int16     `json:"end_minute"`
+	Players       int16     `json:"players"`
+	RoomID        uuid.UUID `json:"room_id"`
+	RoomName      string    `json:"room_name"`
+	SongID        uuid.UUID `json:"song_id"`
+	SongTitle     string    `json:"song_title"`
+	SongImportant bool      `json:"song_important"`
+}
+
+func (q *Queries) ListEventSessions(ctx context.Context, arg ListEventSessionsParams) ([]ListEventSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listEventSessions, arg.EventID, arg.WeekStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventSessionsRow{}
+	for rows.Next() {
+		var i ListEventSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Date,
+			&i.StartMinute,
+			&i.EndMinute,
+			&i.Players,
+			&i.RoomID,
+			&i.RoomName,
+			&i.SongID,
+			&i.SongTitle,
+			&i.SongImportant,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEventsToSchedule = `-- name: ListEventsToSchedule :many
 SELECT id, rehearsal_start_date, dress_rehearsal_date, performance_date, weekend_rehearsals
 FROM events

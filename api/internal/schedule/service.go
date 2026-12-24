@@ -37,6 +37,13 @@ type store interface {
 	// has no schedule.
 	MadeWeek(ctx context.Context, weekStart event.Date) (s WeekSummary, found bool, err error)
 	WeekIssues(ctx context.Context, weekStart event.Date) ([]IssueView, error)
+	EventSessions(ctx context.Context, eventID uuid.UUID, weekStart event.Date) ([]SessionView, error)
+}
+
+// events gives the event as the caller may see it: cancelled events do not
+// exist for members (event.ErrNotFound), the same rule as everywhere else.
+type events interface {
+	Get(ctx context.Context, actor auth.Principal, id uuid.UUID) (event.Event, error)
 }
 
 // txStore is what generating a week needs, inside one transaction.
@@ -52,12 +59,13 @@ type txStore interface {
 
 type Service struct {
 	store  store
+	events events
 	now    func() time.Time
 	logger *slog.Logger
 }
 
-func NewService(s store, logger *slog.Logger) *Service {
-	return &Service{store: s, now: time.Now, logger: logger}
+func NewService(s store, ev events, logger *slog.Logger) *Service {
+	return &Service{store: s, events: ev, now: time.Now, logger: logger}
 }
 
 // SettingsView is what the settings page shows: the values in use, the
@@ -308,4 +316,38 @@ func parseWeek(raw string, now time.Time) (event.Date, error) {
 		return event.Date{}, invalid("week", "must be a date like 2027-01-11")
 	}
 	return availability.MondayOf(d), nil
+}
+
+// EventWeek is one event's rehearsal schedule for the week containing
+// rawWeek (empty: this week in Bangkok). Members see a cancelled event as
+// not found and see no sessions until the song list is announced.
+func (s *Service) EventWeek(ctx context.Context, actor auth.Principal, eventID uuid.UUID, rawWeek string) (EventWeek, error) {
+	weekStart, err := parseWeek(rawWeek, s.now())
+	if err != nil {
+		return EventWeek{}, err
+	}
+	e, err := s.events.Get(ctx, actor, eventID)
+	if err != nil {
+		return EventWeek{}, err
+	}
+	w := EventWeek{
+		EventID:        e.ID,
+		WeekStart:      weekStart,
+		SongsPublished: e.SongsPublishedAt != nil,
+		Sessions:       []SessionView{},
+	}
+	sum, found, err := s.store.MadeWeek(ctx, weekStart)
+	if err != nil {
+		return EventWeek{}, err
+	}
+	if found {
+		w.Generated, w.GeneratedAt = true, &sum.GeneratedAt
+	}
+	if !found || (!w.SongsPublished && !actor.Role.AtLeast(auth.RoleManager)) {
+		return w, nil
+	}
+	if w.Sessions, err = s.store.EventSessions(ctx, e.ID, weekStart); err != nil {
+		return EventWeek{}, err
+	}
+	return w, nil
 }

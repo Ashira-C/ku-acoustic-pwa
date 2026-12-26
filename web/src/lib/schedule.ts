@@ -6,7 +6,7 @@
 import type { MemberStatus } from "./members";
 import { authRequest } from "./session";
 
-export type Attendee = {
+export type Person = {
   user_id: string;
   nickname: string;
   name: string;
@@ -21,7 +21,8 @@ export type Session = {
   room: { id: string; name: string };
   song: { id: string; title: string; important: boolean };
   players: number; // the song's active players when the schedule was made
-  attendees: Attendee[]; // the players booked for this session
+  attendees: Person[]; // the players booked for this session
+  absent: Person[]; // the song's other players, who cannot come (as when the schedule was made)
 };
 
 export type EventWeek = {

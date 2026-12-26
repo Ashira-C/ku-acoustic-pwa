@@ -35,8 +35,10 @@ type SessionView struct {
 	Song  SongRef    `json:"song"`
 	// Players: the song's active players when the schedule was made.
 	Players int `json:"players"`
-	// Attendees: the players booked for this session.
-	Attendees []Attendee `json:"attendees"`
+	// Attendees: the players booked for this session; Absent: the others,
+	// who could not come (both as they were when the schedule was made).
+	Attendees []Person `json:"attendees"`
+	Absent    []Person `json:"absent"`
 }
 
 type RoomRef struct {
@@ -50,7 +52,8 @@ type SongRef struct {
 	Important bool      `json:"important"`
 }
 
-type Attendee struct {
+// Person is a player of a session.
+type Person struct {
 	UserID   uuid.UUID `json:"user_id"`
 	Nickname string    `json:"nickname"`
 	Name     string    `json:"name"`

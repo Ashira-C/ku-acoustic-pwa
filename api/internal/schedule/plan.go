@@ -67,9 +67,11 @@ type Session struct {
 	Day     int
 	Time    Range
 	// Attendees are the players booked for this session (free, and not
-	// booked for another song at the same time); Players is how many
-	// active players the song has.
+	// booked for another song at the same time); Absent are the song's
+	// other active players, who cannot come. Players is how many active
+	// players the song has (len(Attendees) + len(Absent)).
 	Attendees []uuid.UUID
+	Absent    []uuid.UUID
 	Players   int
 	Score     float64
 }
@@ -347,6 +349,12 @@ func better(a evaluation, ac *candidate, b evaluation, bc *candidate) bool {
 // book records a session: its players and room are taken for that time and
 // the song's counts go up, which changes the next round's scores.
 func (p *planner) book(c *candidate, ev evaluation) *Session {
+	absent := []uuid.UUID{}
+	for _, id := range c.song.Players {
+		if !slices.Contains(ev.attendees, id) {
+			absent = append(absent, id)
+		}
+	}
 	s := &Session{
 		SongID:    c.song.ID,
 		EventID:   c.song.EventID,
@@ -354,6 +362,7 @@ func (p *planner) book(c *candidate, ev evaluation) *Session {
 		Day:       c.day,
 		Time:      c.time,
 		Attendees: ev.attendees,
+		Absent:    absent,
 		Players:   len(c.song.Players),
 		Score:     ev.score,
 	}

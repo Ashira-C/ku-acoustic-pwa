@@ -251,9 +251,10 @@ type RehearsalSession struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-type RehearsalSessionAttendee struct {
+type RehearsalSessionPlayer struct {
 	SessionID uuid.UUID `json:"session_id"`
 	UserID    uuid.UUID `json:"user_id"`
+	Attending bool      `json:"attending"`
 }
 
 type Room struct {

@@ -72,18 +72,19 @@ func (q *Queries) AddScheduleIssue(ctx context.Context, arg AddScheduleIssuePara
 	return err
 }
 
-const addSessionAttendee = `-- name: AddSessionAttendee :exec
-INSERT INTO rehearsal_session_attendees (session_id, user_id)
-VALUES ($1, $2)
+const addSessionPlayer = `-- name: AddSessionPlayer :exec
+INSERT INTO rehearsal_session_players (session_id, user_id, attending)
+VALUES ($1, $2, $3)
 `
 
-type AddSessionAttendeeParams struct {
+type AddSessionPlayerParams struct {
 	SessionID uuid.UUID `json:"session_id"`
 	UserID    uuid.UUID `json:"user_id"`
+	Attending bool      `json:"attending"`
 }
 
-func (q *Queries) AddSessionAttendee(ctx context.Context, arg AddSessionAttendeeParams) error {
-	_, err := q.db.Exec(ctx, addSessionAttendee, arg.SessionID, arg.UserID)
+func (q *Queries) AddSessionPlayer(ctx context.Context, arg AddSessionPlayerParams) error {
+	_, err := q.db.Exec(ctx, addSessionPlayer, arg.SessionID, arg.UserID, arg.Attending)
 	return err
 }
 
@@ -236,40 +237,42 @@ func (q *Queries) ListActivePlayersOfSongs(ctx context.Context, songIds []uuid.U
 	return items, nil
 }
 
-const listEventSessionAttendees = `-- name: ListEventSessionAttendees :many
-SELECT a.session_id, u.id AS user_id, u.nickname, u.name, u.status
-FROM rehearsal_session_attendees a
-JOIN rehearsal_sessions s ON s.id = a.session_id
-JOIN users u ON u.id = a.user_id
+const listEventSessionPlayers = `-- name: ListEventSessionPlayers :many
+SELECT p.session_id, p.attending, u.id AS user_id, u.nickname, u.name, u.status
+FROM rehearsal_session_players p
+JOIN rehearsal_sessions s ON s.id = p.session_id
+JOIN users u ON u.id = p.user_id
 WHERE s.event_id = $1
   AND s.week_start = $2
 ORDER BY u.nickname, u.name, u.id
 `
 
-type ListEventSessionAttendeesParams struct {
+type ListEventSessionPlayersParams struct {
 	EventID   uuid.UUID `json:"event_id"`
 	WeekStart time.Time `json:"week_start"`
 }
 
-type ListEventSessionAttendeesRow struct {
+type ListEventSessionPlayersRow struct {
 	SessionID uuid.UUID  `json:"session_id"`
+	Attending bool       `json:"attending"`
 	UserID    uuid.UUID  `json:"user_id"`
 	Nickname  string     `json:"nickname"`
 	Name      string     `json:"name"`
 	Status    UserStatus `json:"status"`
 }
 
-func (q *Queries) ListEventSessionAttendees(ctx context.Context, arg ListEventSessionAttendeesParams) ([]ListEventSessionAttendeesRow, error) {
-	rows, err := q.db.Query(ctx, listEventSessionAttendees, arg.EventID, arg.WeekStart)
+func (q *Queries) ListEventSessionPlayers(ctx context.Context, arg ListEventSessionPlayersParams) ([]ListEventSessionPlayersRow, error) {
+	rows, err := q.db.Query(ctx, listEventSessionPlayers, arg.EventID, arg.WeekStart)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListEventSessionAttendeesRow{}
+	items := []ListEventSessionPlayersRow{}
 	for rows.Next() {
-		var i ListEventSessionAttendeesRow
+		var i ListEventSessionPlayersRow
 		if err := rows.Scan(
 			&i.SessionID,
+			&i.Attending,
 			&i.UserID,
 			&i.Nickname,
 			&i.Name,

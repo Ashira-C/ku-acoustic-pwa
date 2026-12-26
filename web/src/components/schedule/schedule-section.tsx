@@ -27,8 +27,8 @@ type Loaded = { week: string; schedule: EventWeek; status: WeekStatus | null };
 
 /**
  * The event's rehearsal schedule in Event Detail, one week at a time, made
- * every Monday at 06:00. Weeks run from the first rehearsal to the week
- * before the performance. The management team also sees whether the week's
+ * every Monday at 06:00, as one table a day (time and room, song, who cannot
+ * come). Weeks run from the first rehearsal to the week before the performance. The management team also sees whether the week's
  * schedule failed or has problems to fix by hand.
  */
 export function ScheduleSection({ event, me }: Props) {
@@ -106,6 +106,8 @@ export function ScheduleSection({ event, me }: Props) {
 type BodyProps = { schedule: EventWeek; week: string; thisWeek: string; me: UserSummary; isManager: boolean };
 
 function WeekBody({ schedule, week, thisWeek, me, isManager }: BodyProps) {
+  const [mineOnly, setMineOnly] = useState(false);
+
   if (!schedule.songs_published && !isManager) {
     return <Note>ตารางซ้อมจะแสดงเมื่อทีมบริหารประกาศรายชื่อเพลง</Note>;
   }
@@ -122,66 +124,84 @@ function WeekBody({ schedule, week, thisWeek, me, isManager }: BodyProps) {
     return <Note>สัปดาห์นี้ไม่มีรอบซ้อมของงานนี้</Note>;
   }
 
-  const mine = schedule.sessions.filter((s) => s.attendees.some((a) => a.user_id === me.id));
-  const days = [...new Set(schedule.sessions.map((s) => s.date))];
+  const isMine = (s: Session) => s.attendees.some((a) => a.user_id === me.id);
+  const mineCount = schedule.sessions.filter(isMine).length;
+  const shown = mineOnly ? schedule.sessions.filter(isMine) : schedule.sessions;
+  const days = [...new Set(shown.map((s) => s.date))];
 
   return (
     <div className="flex flex-col gap-3">
-      {mine.length > 0 && (
-        <p className="rounded-lg bg-muted p-3 text-sm">
-          คุณมีซ้อม {mine.length} รอบในสัปดาห์นี้ (รอบที่มีป้าย &quot;คุณซ้อม&quot;)
-        </p>
+      <div className="flex gap-1" role="group" aria-label="แสดงรอบซ้อม">
+        <Button size="sm" variant={mineOnly ? "ghost" : "secondary"} aria-pressed={!mineOnly} onClick={() => setMineOnly(false)}>
+          ทั้งหมด
+        </Button>
+        <Button size="sm" variant={mineOnly ? "secondary" : "ghost"} aria-pressed={mineOnly} onClick={() => setMineOnly(true)}>
+          เฉพาะของฉัน ({mineCount})
+        </Button>
+      </div>
+
+      {days.length === 0 ? (
+        <Note>สัปดาห์นี้คุณไม่มีรอบซ้อมของงานนี้</Note>
+      ) : (
+        days.map((day) => (
+          <div key={day} className="flex flex-col gap-1">
+            <h3 className="text-sm font-medium">{formatDay(day, true)}</h3>
+            <table className="w-full table-fixed text-sm">
+              <colgroup>
+                <col className="w-26" />
+                <col />
+                <col className="w-24" />
+              </colgroup>
+              <thead>
+                <tr className="border-b text-left text-xs text-muted-foreground">
+                  <th className="px-1 py-1.5 font-medium">เวลา</th>
+                  <th className="px-1 py-1.5 font-medium">เพลง</th>
+                  <th className="px-1 py-1.5 font-medium">ขาด</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown
+                  .filter((s) => s.date === day)
+                  .map((s) => (
+                    <SessionRow key={s.id} session={s} mine={isMine(s)} />
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        ))
       )}
-      {days.map((day) => (
-        <div key={day} className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium text-muted-foreground">{formatDay(day, true)}</h3>
-          <ul className="flex flex-col gap-2">
-            {schedule.sessions
-              .filter((s) => s.date === day)
-              .map((s) => (
-                <SessionCard key={s.id} session={s} me={me} />
-              ))}
-          </ul>
-        </div>
-      ))}
     </div>
   );
 }
 
-function SessionCard({ session: s, me }: { session: Session; me: UserSummary }) {
-  const mine = s.attendees.some((a) => a.user_id === me.id);
+function SessionRow({ session: s, mine }: { session: Session; mine: boolean }) {
   return (
-    <li className={mine ? "flex flex-col gap-1 rounded-xl border border-primary p-3" : "flex flex-col gap-1 rounded-xl border p-3"}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="font-medium tabular-nums">
+    <tr className={mine ? "border-b bg-primary/5 align-top" : "border-b align-top"}>
+      <td className="px-1 py-1.5">
+        <div className="tabular-nums">
           {s.start}–{s.end}
-        </span>
-        <span className="text-sm text-muted-foreground">{s.room.name}</span>
-        {mine && <Badge>คุณซ้อม</Badge>}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Link href={`/songs/${s.song.id}`} className="hover:underline">
-          {s.song.title}
-        </Link>
-        {s.song.important && (
-          <Badge variant="secondary">
-            <StarIcon data-icon="inline-start" />
-            เพลงสำคัญ
-          </Badge>
-        )}
-      </div>
-      <p className="text-sm text-muted-foreground">
-        มาได้ {s.attendees.length}/{s.players} คน
-        {s.attendees.length > 0 && ": "}
-        {s.attendees.map((a, i) => (
-          <span key={a.user_id} className={a.user_id === me.id ? "font-medium text-foreground" : undefined}>
-            {i > 0 && ", "}
-            {a.nickname}
-            {a.status !== "ACTIVE" && ` (${statusLabels[a.status]})`}
+        </div>
+        <div className="text-xs text-muted-foreground">{s.room.name}</div>
+      </td>
+      <td className="px-1 py-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          <Link href={`/songs/${s.song.id}`} className="hover:underline">
+            {s.song.title}
+          </Link>
+          {s.song.important && <StarIcon className="size-3.5 text-muted-foreground" aria-label="เพลงสำคัญ" />}
+          {mine && <Badge>คุณซ้อม</Badge>}
+        </div>
+      </td>
+      <td className="px-1 py-1.5">
+        {s.absent.length === 0 ? (
+          <span className="text-muted-foreground">ครบ</span>
+        ) : (
+          <span className="text-destructive">
+            {s.absent.map((p) => p.nickname + (p.status !== "ACTIVE" ? ` (${statusLabels[p.status]})` : "")).join(", ")}
           </span>
-        ))}
-      </p>
-    </li>
+        )}
+      </td>
+    </tr>
   );
 }
 

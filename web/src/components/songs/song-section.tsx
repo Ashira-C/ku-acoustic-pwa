@@ -1,8 +1,8 @@
 "use client";
 
-import { MoreHorizontalIcon, PlusIcon, StarIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, MoreHorizontalIcon, PlusIcon, StarIcon } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { SongFormDialog } from "@/components/songs/song-form-dialog";
@@ -45,9 +45,10 @@ type Pending = {
 };
 
 /**
- * The songs of an event, with who plays which part. Members see them once the
- * management team announces the list; the team builds the list (add, edit,
- * delete, choose players) and announces or hides it.
+ * The songs of an event as a compact table (an event can have a dozen songs);
+ * a row opens to show who plays which part, one part per line. Members see
+ * the list once the management team announces it; the team builds the list
+ * (add, edit, delete, choose players) and announces or hides it.
  */
 export function SongSection({ event, me }: Props) {
   const [list, setList] = useState<SongList | null>(null);
@@ -56,6 +57,8 @@ export function SongSection({ event, me }: Props) {
   const [players, setPlayers] = useState<{ open: boolean; song: Song | null }>({ open: false, song: null });
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
   const isManager = hasRole(me.role, "MANAGER");
   const editable = isManager && event.status !== "CANCELLED";
@@ -103,6 +106,13 @@ export function SongSection({ event, me }: Props) {
   }
 
   const mine = (s: Song) => s.parts.some((p) => p.players.some((pl) => pl.user_id === me.id));
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   return (
     <section className="flex flex-col gap-3">
@@ -173,69 +183,126 @@ export function SongSection({ event, me }: Props) {
       {list.songs.length === 0 ? (
         <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">ยังไม่มีเพลง</p>
       ) : (
-        <ol className="flex flex-col gap-3">
-          {list.songs.map((s, i) => (
-            <li key={s.id} className="rounded-xl border p-3">
-              <div className="flex items-start gap-2">
-                <span className="mt-0.5 w-5 shrink-0 text-sm text-muted-foreground">{i + 1}.</span>
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Link href={`/songs/${s.id}`} className="font-medium hover:underline">
-                      {s.title}
-                    </Link>
-                    {s.important && (
-                      <Badge variant="secondary">
-                        <StarIcon data-icon="inline-start" />
-                        เพลงสำคัญ
-                      </Badge>
+        <>
+          {list.songs.some(mine) && (
+            <div className="flex gap-1" role="group" aria-label="แสดงเพลง">
+              <Button size="sm" variant={mineOnly ? "ghost" : "secondary"} aria-pressed={!mineOnly} onClick={() => setMineOnly(false)}>
+                ทั้งหมด
+              </Button>
+              <Button size="sm" variant={mineOnly ? "secondary" : "ghost"} aria-pressed={mineOnly} onClick={() => setMineOnly(true)}>
+                เฉพาะที่ฉันเล่น ({list.songs.filter(mine).length})
+              </Button>
+            </div>
+          )}
+          <table className="w-full table-fixed text-sm">
+            <colgroup>
+              <col className="w-8" />
+              <col />
+              <col className="w-20" />
+              <col className={editable ? "w-18" : "w-9"} />
+            </colgroup>
+            <thead>
+              <tr className="border-b text-left text-xs text-muted-foreground">
+                <th className="px-1 py-1.5 font-medium">#</th>
+                <th className="px-1 py-1.5 font-medium">เพลง</th>
+                <th className="px-1 py-1.5 font-medium">คนเล่น</th>
+                <th className="px-1 py-1.5">
+                  <span className="sr-only">ดูคนเล่นและจัดการ</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.songs.map((s, i) => {
+                if (mineOnly && !mine(s)) return null;
+                const open = expanded.has(s.id);
+                const rowClass = mine(s) ? "bg-primary/5" : undefined;
+                return (
+                  <Fragment key={s.id}>
+                    <tr className={open ? rowClass : `border-b ${rowClass ?? ""}`}>
+                      <td className="px-1 py-2 align-top text-muted-foreground">{i + 1}</td>
+                      <td className="px-1 py-2 align-top">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Link href={`/songs/${s.id}`} className="font-medium hover:underline">
+                            {s.title}
+                          </Link>
+                          {s.important && <StarIcon className="size-3.5 text-muted-foreground" aria-label="เพลงสำคัญ" />}
+                          {mine(s) && <Badge>คุณเล่น</Badge>}
+                        </div>
+                        {s.artist && <div className="text-xs text-muted-foreground">{s.artist}</div>}
+                      </td>
+                      <td className="px-1 py-2 align-top">
+                        {s.people_count === 0 ? (
+                          <span className="text-destructive">ยังไม่มี</span>
+                        ) : (
+                          `${s.people_count} คน`
+                        )}
+                      </td>
+                      <td className="px-0 py-1 align-top">
+                        <div className="flex justify-end">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-expanded={open}
+                            aria-label={`${open ? "ซ่อน" : "ดู"}คนเล่นเพลง ${s.title}`}
+                            onClick={() => toggle(s.id)}
+                          >
+                            {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                          </Button>
+                          {editable && (
+                            <SongMenu
+                              song={s}
+                              onEdit={() => setForm({ open: true, song: s })}
+                              onPlayers={() => setPlayers({ open: true, song: s })}
+                              onDelete={() =>
+                                setPending({
+                                  title: `ลบเพลง ${s.title}?`,
+                                  description: "รายชื่อคนเล่นและรอบซ้อมของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้",
+                                  confirmLabel: "ลบเพลง",
+                                  destructive: true,
+                                  run: () => deleteSong(s.id),
+                                  success: "ลบเพลงแล้ว",
+                                })
+                              }
+                            />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr className={`border-b ${rowClass ?? ""}`}>
+                        <td />
+                        <td colSpan={3} className="px-1 pb-2">
+                          {s.parts.length === 0 ? (
+                            <span className="text-destructive">ยังไม่มีคนเล่น</span>
+                          ) : (
+                            <dl className="flex flex-col gap-0.5">
+                              {s.parts.map((p) => (
+                                <div key={p.part_id} className="flex gap-2">
+                                  <dt className="w-24 shrink-0 text-muted-foreground">{p.part_name}</dt>
+                                  <dd className="min-w-0">
+                                    {p.players.map((pl, n) => (
+                                      <span key={pl.user_id}>
+                                        {n > 0 && ", "}
+                                        <span className={pl.user_id === me.id ? "font-medium" : undefined}>{pl.nickname}</span>
+                                        {pl.status !== "ACTIVE" && (
+                                          <span className="text-xs text-muted-foreground"> ({statusLabels[pl.status]})</span>
+                                        )}
+                                      </span>
+                                    ))}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          )}
+                        </td>
+                      </tr>
                     )}
-                    {mine(s) && <Badge>คุณเล่น</Badge>}
-                  </div>
-                  {s.artist && <span className="text-sm text-muted-foreground">{s.artist}</span>}
-                </div>
-                {editable && (
-                  <SongMenu
-                    song={s}
-                    onEdit={() => setForm({ open: true, song: s })}
-                    onPlayers={() => setPlayers({ open: true, song: s })}
-                    onDelete={() =>
-                      setPending({
-                        title: `ลบเพลง ${s.title}?`,
-                        description: "รายชื่อคนเล่นของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้",
-                        confirmLabel: "ลบเพลง",
-                        destructive: true,
-                        run: () => deleteSong(s.id),
-                        success: "ลบเพลงแล้ว",
-                      })
-                    }
-                  />
-                )}
-              </div>
-
-              {s.parts.length === 0 ? (
-                <p className="mt-2 pl-7 text-sm text-destructive">ยังไม่มีคนเล่น</p>
-              ) : (
-                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 pl-7 text-sm">
-                  {s.parts.map((p) => (
-                    <div key={p.part_id} className="contents">
-                      <dt className="text-muted-foreground">{p.part_name}</dt>
-                      <dd className="flex flex-wrap gap-x-2 gap-y-0.5">
-                        {p.players.map((pl) => (
-                          <span key={pl.user_id} className={pl.user_id === me.id ? "font-medium" : undefined}>
-                            {pl.nickname}
-                            {pl.status !== "ACTIVE" && (
-                              <span className="text-xs text-muted-foreground"> ({statusLabels[pl.status]})</span>
-                            )}
-                          </span>
-                        ))}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </li>
-          ))}
-        </ol>
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
       )}
 
       {editable && (

@@ -112,21 +112,27 @@ func (r *Repository) EventSessions(ctx context.Context, eventID uuid.UUID, weekS
 	if err != nil {
 		return nil, fmt.Errorf("list event sessions: %w", err)
 	}
-	people, err := r.q.ListEventSessionAttendees(ctx, db.ListEventSessionAttendeesParams(arg))
+	people, err := r.q.ListEventSessionPlayers(ctx, db.ListEventSessionPlayersParams(arg))
 	if err != nil {
-		return nil, fmt.Errorf("list session attendees: %w", err)
+		return nil, fmt.Errorf("list session players: %w", err)
 	}
-	attendees := map[uuid.UUID][]Attendee{}
+	attendees, absent := map[uuid.UUID][]Person{}, map[uuid.UUID][]Person{}
 	for _, p := range people {
-		attendees[p.SessionID] = append(attendees[p.SessionID], Attendee{
-			UserID: p.UserID, Nickname: p.Nickname, Name: p.Name, Status: string(p.Status),
-		})
+		person := Person{UserID: p.UserID, Nickname: p.Nickname, Name: p.Name, Status: string(p.Status)}
+		if p.Attending {
+			attendees[p.SessionID] = append(attendees[p.SessionID], person)
+		} else {
+			absent[p.SessionID] = append(absent[p.SessionID], person)
+		}
 	}
 	out := make([]SessionView, 0, len(rows))
 	for _, row := range rows {
-		a := attendees[row.ID]
+		a, ab := attendees[row.ID], absent[row.ID]
 		if a == nil {
-			a = []Attendee{}
+			a = []Person{}
+		}
+		if ab == nil {
+			ab = []Person{}
 		}
 		out = append(out, SessionView{
 			ID:        row.ID,
@@ -137,6 +143,7 @@ func (r *Repository) EventSessions(ctx context.Context, eventID uuid.UUID, weekS
 			Song:      SongRef{ID: row.SongID, Title: row.SongTitle, Important: row.SongImportant},
 			Players:   int(row.Players),
 			Attendees: a,
+			Absent:    ab,
 		})
 	}
 	return out, nil
@@ -316,10 +323,15 @@ func (t txRepository) AddSessions(ctx context.Context, weekStart event.Date, ses
 		if err != nil {
 			return fmt.Errorf("add rehearsal session: %w", err)
 		}
-		for _, userID := range s.Attendees {
-			err := t.q.AddSessionAttendee(ctx, db.AddSessionAttendeeParams{SessionID: id, UserID: userID})
-			if err != nil {
-				return fmt.Errorf("add session attendee: %w", err)
+		for _, p := range []struct {
+			ids       []uuid.UUID
+			attending bool
+		}{{s.Attendees, true}, {s.Absent, false}} {
+			for _, userID := range p.ids {
+				err := t.q.AddSessionPlayer(ctx, db.AddSessionPlayerParams{SessionID: id, UserID: userID, Attending: p.attending})
+				if err != nil {
+					return fmt.Errorf("add session player: %w", err)
+				}
 			}
 		}
 	}

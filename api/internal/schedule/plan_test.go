@@ -99,6 +99,14 @@ func TestPlanSharedPlayerExample(t *testing.T) {
 		{songB.ID, room2, monday, hm(19, 30), 3},
 	}, briefs(got))
 
+	// Ton is in both songs and cannot be in two rooms: the two sessions
+	// without him list him as absent, the others have nobody absent.
+	assert.Equal(t, [][]uuid.UUID{{}, {ton}, {}, {ton}},
+		[][]uuid.UUID{got[0].Absent, got[1].Absent, got[2].Absent, got[3].Absent})
+	for _, s := range got {
+		assert.Len(t, append(slices.Clone(s.Attendees), s.Absent...), s.Players, "every player is either attending or absent")
+	}
+
 	// Nobody is booked in two places at once.
 	for i, a := range got {
 		for _, b := range got[i+1:] {

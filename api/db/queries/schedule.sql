@@ -82,9 +82,9 @@ INSERT INTO rehearsal_sessions (
 )
 RETURNING id;
 
--- name: AddSessionAttendee :exec
-INSERT INTO rehearsal_session_attendees (session_id, user_id)
-VALUES (@session_id, @user_id);
+-- name: AddSessionPlayer :exec
+INSERT INTO rehearsal_session_players (session_id, user_id, attending)
+VALUES (@session_id, @user_id, @attending);
 
 -- name: AddScheduleIssue :exec
 INSERT INTO schedule_issues (week_start, kind, song_id, event_id)
@@ -110,11 +110,11 @@ WHERE s.event_id = @event_id
   AND s.week_start = @week_start
 ORDER BY s.date, s.start_minute, r.name, s.id;
 
--- name: ListEventSessionAttendees :many
-SELECT a.session_id, u.id AS user_id, u.nickname, u.name, u.status
-FROM rehearsal_session_attendees a
-JOIN rehearsal_sessions s ON s.id = a.session_id
-JOIN users u ON u.id = a.user_id
+-- name: ListEventSessionPlayers :many
+SELECT p.session_id, p.attending, u.id AS user_id, u.nickname, u.name, u.status
+FROM rehearsal_session_players p
+JOIN rehearsal_sessions s ON s.id = p.session_id
+JOIN users u ON u.id = p.user_id
 WHERE s.event_id = @event_id
   AND s.week_start = @week_start
 ORDER BY u.nickname, u.name, u.id;

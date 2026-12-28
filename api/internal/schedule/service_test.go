@@ -24,6 +24,10 @@ type fakeStore struct {
 	savedAt time.Time
 	saves   int
 
+	failLoad  error // LoadSettings
+	failClaim error // ClaimWeek
+	failMade  error // MadeWeek
+
 	data     WeekData
 	weeks    map[event.Date][]PlannedSession
 	issues   map[event.Date][]Issue
@@ -49,6 +53,9 @@ func (f *fakeStore) AddIssues(_ context.Context, weekStart event.Date, issues []
 }
 
 func (f *fakeStore) MadeWeek(ctx context.Context, weekStart event.Date) (WeekSummary, bool, error) {
+	if f.failMade != nil {
+		return WeekSummary{}, false, f.failMade
+	}
 	if _, ok := f.weeks[weekStart]; !ok {
 		return WeekSummary{}, false, nil
 	}
@@ -85,6 +92,9 @@ func (f *fakeStore) WeekIssues(_ context.Context, weekStart event.Date) ([]Issue
 }
 
 func (f *fakeStore) ClaimWeek(_ context.Context, weekStart event.Date) (bool, error) {
+	if f.failClaim != nil {
+		return false, f.failClaim
+	}
 	if f.weeks == nil {
 		f.weeks = map[event.Date][]PlannedSession{}
 	}
@@ -118,6 +128,9 @@ func (f *fakeStore) WeekSummary(_ context.Context, weekStart event.Date) (WeekSu
 }
 
 func (f *fakeStore) LoadSettings(context.Context) (Settings, time.Time, bool, error) {
+	if f.failLoad != nil {
+		return Settings{}, time.Time{}, false, f.failLoad
+	}
 	if f.saved == nil {
 		return Settings{}, time.Time{}, false, nil
 	}
@@ -512,4 +525,38 @@ func TestEventWeekVisibility(t *testing.T) {
 	var verr *ValidationError
 	_, err = svc.EventWeek(ctx, member, evID, "next week")
 	assert.ErrorAs(t, err, &verr)
+}
+
+// A database error is passed on unchanged (the handler answers 500) and
+// nothing is half written.
+func TestStoreErrorsArePassedOn(t *testing.T) {
+	t.Run("settings cannot be read: no schedule is made", func(t *testing.T) {
+		svc, st := newService()
+		st.data, st.failLoad = weekWithOneSong(), assert.AnError
+		svc.now = func() time.Time { return at(11, 6, 0) }
+		_, err := svc.GenerateWeek(ctx)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.Empty(t, st.weeks)
+		_, err = svc.GetSettings(ctx, manager)
+		assert.ErrorIs(t, err, assert.AnError)
+	})
+	t.Run("week cannot be claimed", func(t *testing.T) {
+		svc, st := newService()
+		st.data, st.failClaim = weekWithOneSong(), assert.AnError
+		svc.now = func() time.Time { return at(11, 6, 0) }
+		_, err := svc.GenerateWeek(ctx)
+		assert.ErrorIs(t, err, assert.AnError)
+		assert.Empty(t, st.weeks)
+	})
+	t.Run("week cannot be read", func(t *testing.T) {
+		svc, st, evs := newServiceWithEvents()
+		st.failMade = assert.AnError
+		evID := uuid.New()
+		evs[evID] = event.Event{ID: evID, Status: event.StatusActive}
+		svc.now = func() time.Time { return at(11, 7, 0) }
+		_, err := svc.WeekStatus(ctx, manager, "")
+		assert.ErrorIs(t, err, assert.AnError, "not reported as MISSING when the database cannot tell")
+		_, err = svc.EventWeek(ctx, manager, evID, "")
+		assert.ErrorIs(t, err, assert.AnError)
+	})
 }

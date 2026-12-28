@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -55,4 +56,29 @@ func TestSettingsValidateNamesTheField(t *testing.T) {
 	s.Thresholds.Normal = 0.5
 	require.ErrorAs(t, s.Validate(), &verr)
 	assert.Equal(t, "thresholds.normal", verr.Field)
+}
+
+func TestSettingsValidateChecksWeights(t *testing.T) {
+	s := DefaultSettings()
+	s.Weights.Practiced = -1
+	var verr *ValidationError
+	require.ErrorAs(t, s.Validate(), &verr)
+	assert.Equal(t, "weights.practiced: must not be negative", verr.Error(), "the handler sends this as the message")
+}
+
+// The frontend (lib/schedule.ts) reads these exact names.
+func TestSettingsJSON(t *testing.T) {
+	b, err := json.Marshal(DefaultSettings())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"weights": {"availability": 100, "mark": 10, "fairness": 10, "practiced": 20},
+		"thresholds": {"normal": 0.75, "important": 0.6},
+		"limits": {"per_week": 2, "per_day": 2}
+	}`, string(b))
+}
+
+func TestClockTimeJSON(t *testing.T) {
+	b, err := json.Marshal([]ClockTime{360, ClockTime(hm(17, 30)), 1440})
+	require.NoError(t, err)
+	assert.Equal(t, `["06:00","17:30","24:00"]`, string(b))
 }

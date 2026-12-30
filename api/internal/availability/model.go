@@ -183,6 +183,12 @@ func lockedAt(weekStart event.Date) time.Time {
 	return weekStart.StartIn(event.Bangkok).Add(lockHour * time.Hour)
 }
 
+// MondayOf and LockedAt are shared with the scheduler (Phase 5), which
+// makes a week's schedule exactly when that week's free time locks.
+func MondayOf(d event.Date) event.Date { return mondayOf(d) }
+
+func LockedAt(weekStart event.Date) time.Time { return lockedAt(weekStart) }
+
 // parseWeek reads the ?week= value (any day of the week); empty means the
 // current week in Bangkok.
 func parseWeek(raw string, now time.Time) (event.Date, error) {

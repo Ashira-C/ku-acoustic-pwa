@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { useAuth } from "@/components/auth-provider";
+import { ScheduleAlert } from "@/components/schedule/schedule-alert";
 import { Button } from "@/components/ui/button";
 import { roleLabels } from "@/lib/members";
 import { hasRole } from "@/lib/session";
@@ -34,6 +35,8 @@ export default function HomePage() {
         </p>
       </header>
 
+      {hasRole(user.role, "MANAGER") && <ScheduleAlert />}
+
       <div className="flex flex-col gap-2">
         <Button asChild size="lg">
           <Link href="/events">งานของชมรม</Link>
@@ -49,6 +52,11 @@ export default function HomePage() {
         {hasRole(user.role, "ADMIN") && (
           <Button asChild size="lg" variant="outline">
             <Link href="/rooms">จัดการห้องซ้อม</Link>
+          </Button>
+        )}
+        {hasRole(user.role, "ADMIN") && (
+          <Button asChild size="lg" variant="outline">
+            <Link href="/settings/schedule">ตั้งค่าการจัดตารางซ้อม</Link>
           </Button>
         )}
       </div>

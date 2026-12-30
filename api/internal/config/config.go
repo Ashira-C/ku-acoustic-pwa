@@ -33,6 +33,11 @@ type Config struct {
 	// Must be on the frontend origin so the callback goes through the Next.js
 	// rewrite, e.g. http://localhost:3000/api/v1/auth/google/callback in dev.
 	GoogleRedirectURL string `env:"GOOGLE_REDIRECT_URL,required,notEmpty"`
+
+	// Shared secret of the scheduled job that makes the weekly rehearsal
+	// schedule (GitHub Actions sends it in X-Scheduler-Key). Optional: when
+	// empty the job endpoint is not mounted.
+	SchedulerKey string `env:"SCHEDULER_KEY"`
 }
 
 // minJWTSecretBytes: an HS256 key should be at least as long as its 256-bit output.
@@ -54,6 +59,10 @@ func Load() (Config, error) {
 
 	if len(cfg.JWTSecret) < minJWTSecretBytes {
 		return Config{}, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretBytes)
+	}
+
+	if cfg.SchedulerKey != "" && len(cfg.SchedulerKey) < minJWTSecretBytes {
+		return Config{}, fmt.Errorf("SCHEDULER_KEY must be at least %d bytes", minJWTSecretBytes)
 	}
 
 	if !strings.HasSuffix(cfg.GoogleRedirectURL, "/api/v1/auth/google/callback") {

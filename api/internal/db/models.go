@@ -54,6 +54,49 @@ func (ns NullEventStatus) Value() (driver.Value, error) {
 	return string(ns.EventStatus), nil
 }
 
+type ScheduleIssueKind string
+
+const (
+	ScheduleIssueKindNOROOMS            ScheduleIssueKind = "NO_ROOMS"
+	ScheduleIssueKindSONGWITHOUTPLAYERS ScheduleIssueKind = "SONG_WITHOUT_PLAYERS"
+	ScheduleIssueKindSONGUNSCHEDULED    ScheduleIssueKind = "SONG_UNSCHEDULED"
+)
+
+func (e *ScheduleIssueKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ScheduleIssueKind(s)
+	case string:
+		*e = ScheduleIssueKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ScheduleIssueKind: %T", src)
+	}
+	return nil
+}
+
+type NullScheduleIssueKind struct {
+	ScheduleIssueKind ScheduleIssueKind `json:"schedule_issue_kind"`
+	Valid             bool              `json:"valid"` // Valid is true if ScheduleIssueKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullScheduleIssueKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.ScheduleIssueKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ScheduleIssueKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullScheduleIssueKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ScheduleIssueKind), nil
+}
+
 type UserRole string
 
 const (
@@ -194,12 +237,58 @@ type RefreshToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type RehearsalSession struct {
+	ID          uuid.UUID `json:"id"`
+	WeekStart   time.Time `json:"week_start"`
+	SongID      uuid.UUID `json:"song_id"`
+	EventID     uuid.UUID `json:"event_id"`
+	RoomID      uuid.UUID `json:"room_id"`
+	Date        time.Time `json:"date"`
+	StartMinute int16     `json:"start_minute"`
+	EndMinute   int16     `json:"end_minute"`
+	Players     int16     `json:"players"`
+	Score       float64   `json:"score"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+type RehearsalSessionPlayer struct {
+	SessionID uuid.UUID `json:"session_id"`
+	UserID    uuid.UUID `json:"user_id"`
+	Attending bool      `json:"attending"`
+}
+
 type Room struct {
 	ID        uuid.UUID `json:"id"`
 	Name      string    `json:"name"`
 	Active    bool      `json:"active"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type ScheduleIssue struct {
+	ID        uuid.UUID         `json:"id"`
+	WeekStart time.Time         `json:"week_start"`
+	Kind      ScheduleIssueKind `json:"kind"`
+	SongID    *uuid.UUID        `json:"song_id"`
+	EventID   *uuid.UUID        `json:"event_id"`
+}
+
+type ScheduleSetting struct {
+	ID                 bool      `json:"id"`
+	WeightAvailability float64   `json:"weight_availability"`
+	WeightMark         float64   `json:"weight_mark"`
+	WeightFairness     float64   `json:"weight_fairness"`
+	WeightPracticed    float64   `json:"weight_practiced"`
+	ThresholdNormal    float64   `json:"threshold_normal"`
+	ThresholdImportant float64   `json:"threshold_important"`
+	SessionsPerWeek    int16     `json:"sessions_per_week"`
+	SessionsPerDay     int16     `json:"sessions_per_day"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type ScheduleWeek struct {
+	WeekStart   time.Time `json:"week_start"`
+	GeneratedAt time.Time `json:"generated_at"`
 }
 
 type Song struct {

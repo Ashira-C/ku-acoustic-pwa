@@ -238,6 +238,15 @@ type AvailabilityWeek struct {
 	SubmittedAt time.Time `json:"submitted_at"`
 }
 
+type ClipComment struct {
+	ID        uuid.UUID  `json:"id"`
+	ClipID    uuid.UUID  `json:"clip_id"`
+	AuthorID  uuid.UUID  `json:"author_id"`
+	Content   string     `json:"content"`
+	CreatedAt time.Time  `json:"created_at"`
+	EditedAt  *time.Time `json:"edited_at"`
+}
+
 type Event struct {
 	ID                 uuid.UUID   `json:"id"`
 	Title              string      `json:"title"`

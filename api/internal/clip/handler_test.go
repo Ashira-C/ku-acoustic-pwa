@@ -28,6 +28,7 @@ type fakeService struct {
 	called   string
 	gotID    uuid.UUID
 	gotInput LinkInput
+	gotText  string
 }
 
 func (f *fakeService) result(name string, id uuid.UUID) (List, error) {
@@ -46,6 +47,27 @@ func (f *fakeService) AddLink(_ context.Context, _ auth.Principal, id uuid.UUID,
 
 func (f *fakeService) Delete(_ context.Context, _ auth.Principal, id uuid.UUID) (List, error) {
 	return f.result("Delete", id)
+}
+
+func (f *fakeService) commentResult(name string, id uuid.UUID, text string) (CommentList, error) {
+	f.called, f.gotID, f.gotText = name, id, text
+	return CommentList{Comments: []Comment{}}, f.err
+}
+
+func (f *fakeService) ListComments(_ context.Context, _ auth.Principal, id uuid.UUID) (CommentList, error) {
+	return f.commentResult("ListComments", id, "")
+}
+
+func (f *fakeService) AddComment(_ context.Context, _ auth.Principal, id uuid.UUID, text string) (CommentList, error) {
+	return f.commentResult("AddComment", id, text)
+}
+
+func (f *fakeService) EditComment(_ context.Context, _ auth.Principal, id uuid.UUID, text string) (CommentList, error) {
+	return f.commentResult("EditComment", id, text)
+}
+
+func (f *fakeService) DeleteComment(_ context.Context, _ auth.Principal, id uuid.UUID) (CommentList, error) {
+	return f.commentResult("DeleteComment", id, "")
 }
 
 // do sends one request to a fresh router; signedIn = with a member's token.
@@ -85,6 +107,10 @@ func TestRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/songs/" + id.String() + "/clips", "", http.StatusOK, "List"},
 		{http.MethodPost, "/api/v1/songs/" + id.String() + "/clips", `{"url":"u"}`, http.StatusCreated, "AddLink"},
 		{http.MethodDelete, "/api/v1/clips/" + id.String(), "", http.StatusOK, "Delete"},
+		{http.MethodGet, "/api/v1/clips/" + id.String() + "/comments", "", http.StatusOK, "ListComments"},
+		{http.MethodPost, "/api/v1/clips/" + id.String() + "/comments", `{"content":"c"}`, http.StatusCreated, "AddComment"},
+		{http.MethodPatch, "/api/v1/comments/" + id.String(), `{"content":"c"}`, http.StatusOK, "EditComment"},
+		{http.MethodDelete, "/api/v1/comments/" + id.String(), "", http.StatusOK, "DeleteComment"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.call, func(t *testing.T) {
@@ -121,11 +147,21 @@ func TestAddLinkBody(t *testing.T) {
 	}
 }
 
+func TestLongestThaiCommentFits(t *testing.T) {
+	text := strings.Repeat("ก", maxCommentRunes)
+	svc := &fakeService{}
+	code, _ := do(t, svc, http.MethodPost, "/api/v1/clips/"+uuid.New().String()+"/comments", `{"content":"`+text+`"}`, true)
+	assert.Equal(t, http.StatusCreated, code)
+	assert.Equal(t, text, svc.gotText)
+}
+
 func TestMalformedID(t *testing.T) {
 	_, code := do(t, &fakeService{}, http.MethodGet, "/api/v1/songs/nope/clips", "", true)
 	assert.Equal(t, "song_not_found", code)
 	_, code = do(t, &fakeService{}, http.MethodDelete, "/api/v1/clips/nope", "", true)
 	assert.Equal(t, "clip_not_found", code)
+	_, code = do(t, &fakeService{}, http.MethodDelete, "/api/v1/comments/nope", "", true)
+	assert.Equal(t, "comment_not_found", code)
 }
 
 func TestErrorCodes(t *testing.T) {
@@ -137,6 +173,7 @@ func TestErrorCodes(t *testing.T) {
 		{invalid("url", "bad"), http.StatusBadRequest, "invalid_input"},
 		{auth.ErrForbidden, http.StatusForbidden, "forbidden"},
 		{ErrNotFound, http.StatusNotFound, "clip_not_found"},
+		{ErrCommentNotFound, http.StatusNotFound, "comment_not_found"},
 		{song.ErrNotFound, http.StatusNotFound, "song_not_found"},
 		{event.ErrCancelled, http.StatusConflict, "event_cancelled"},
 		{errors.New("boom"), http.StatusInternalServerError, "internal_error"},

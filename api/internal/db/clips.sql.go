@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const createClipComment = `-- name: CreateClipComment :one
+INSERT INTO clip_comments (clip_id, author_id, content)
+VALUES ($1, $2, $3)
+RETURNING id
+`
+
+type CreateClipCommentParams struct {
+	ClipID   uuid.UUID `json:"clip_id"`
+	AuthorID uuid.UUID `json:"author_id"`
+	Content  string    `json:"content"`
+}
+
+func (q *Queries) CreateClipComment(ctx context.Context, arg CreateClipCommentParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, createClipComment, arg.ClipID, arg.AuthorID, arg.Content)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createLinkClip = `-- name: CreateLinkClip :one
 INSERT INTO practice_clips (song_id, uploaded_by, type, url, note, recorded_on)
 VALUES ($1, $2, 'LINK', $3::text, $4, $5)
@@ -52,6 +71,19 @@ func (q *Queries) DeleteClip(ctx context.Context, id uuid.UUID) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteClipComment = `-- name: DeleteClipComment :execrows
+DELETE FROM clip_comments
+WHERE id = $1
+`
+
+func (q *Queries) DeleteClipComment(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteClipComment, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getClipOwner = `-- name: GetClipOwner :one
 SELECT song_id, uploaded_by FROM practice_clips
 WHERE id = $1
@@ -69,8 +101,78 @@ func (q *Queries) GetClipOwner(ctx context.Context, id uuid.UUID) (GetClipOwnerR
 	return i, err
 }
 
+const getCommentOwner = `-- name: GetCommentOwner :one
+SELECT clip_id, author_id FROM clip_comments
+WHERE id = $1
+`
+
+type GetCommentOwnerRow struct {
+	ClipID   uuid.UUID `json:"clip_id"`
+	AuthorID uuid.UUID `json:"author_id"`
+}
+
+func (q *Queries) GetCommentOwner(ctx context.Context, id uuid.UUID) (GetCommentOwnerRow, error) {
+	row := q.db.QueryRow(ctx, getCommentOwner, id)
+	var i GetCommentOwnerRow
+	err := row.Scan(&i.ClipID, &i.AuthorID)
+	return i, err
+}
+
+const listClipComments = `-- name: ListClipComments :many
+SELECT c.id, c.clip_id, c.content, c.created_at, c.edited_at,
+       u.id AS user_id, u.nickname, u.name, u.status AS user_status
+FROM clip_comments c
+JOIN users u ON u.id = c.author_id
+WHERE c.clip_id = $1
+ORDER BY c.created_at, c.id
+`
+
+type ListClipCommentsRow struct {
+	ID         uuid.UUID  `json:"id"`
+	ClipID     uuid.UUID  `json:"clip_id"`
+	Content    string     `json:"content"`
+	CreatedAt  time.Time  `json:"created_at"`
+	EditedAt   *time.Time `json:"edited_at"`
+	UserID     uuid.UUID  `json:"user_id"`
+	Nickname   string     `json:"nickname"`
+	Name       string     `json:"name"`
+	UserStatus UserStatus `json:"user_status"`
+}
+
+// Oldest first, like a conversation.
+func (q *Queries) ListClipComments(ctx context.Context, clipID uuid.UUID) ([]ListClipCommentsRow, error) {
+	rows, err := q.db.Query(ctx, listClipComments, clipID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListClipCommentsRow{}
+	for rows.Next() {
+		var i ListClipCommentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClipID,
+			&i.Content,
+			&i.CreatedAt,
+			&i.EditedAt,
+			&i.UserID,
+			&i.Nickname,
+			&i.Name,
+			&i.UserStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSongClips = `-- name: ListSongClips :many
 SELECT c.id, c.song_id, c.type, c.url, c.note, c.recorded_on, c.created_at,
+       (SELECT count(*) FROM clip_comments cc WHERE cc.clip_id = c.id)::int AS comment_count,
        u.id AS user_id, u.nickname, u.name, u.status AS user_status
 FROM practice_clips c
 JOIN users u ON u.id = c.uploaded_by
@@ -79,17 +181,18 @@ ORDER BY c.recorded_on DESC, c.created_at DESC, c.id DESC
 `
 
 type ListSongClipsRow struct {
-	ID         uuid.UUID        `json:"id"`
-	SongID     uuid.UUID        `json:"song_id"`
-	Type       PracticeClipType `json:"type"`
-	Url        *string          `json:"url"`
-	Note       *string          `json:"note"`
-	RecordedOn time.Time        `json:"recorded_on"`
-	CreatedAt  time.Time        `json:"created_at"`
-	UserID     uuid.UUID        `json:"user_id"`
-	Nickname   string           `json:"nickname"`
-	Name       string           `json:"name"`
-	UserStatus UserStatus       `json:"user_status"`
+	ID           uuid.UUID        `json:"id"`
+	SongID       uuid.UUID        `json:"song_id"`
+	Type         PracticeClipType `json:"type"`
+	Url          *string          `json:"url"`
+	Note         *string          `json:"note"`
+	RecordedOn   time.Time        `json:"recorded_on"`
+	CreatedAt    time.Time        `json:"created_at"`
+	CommentCount int32            `json:"comment_count"`
+	UserID       uuid.UUID        `json:"user_id"`
+	Nickname     string           `json:"nickname"`
+	Name         string           `json:"name"`
+	UserStatus   UserStatus       `json:"user_status"`
 }
 
 // Newest recording first; clips of the same day by when they were added.
@@ -110,6 +213,7 @@ func (q *Queries) ListSongClips(ctx context.Context, songID uuid.UUID) ([]ListSo
 			&i.Note,
 			&i.RecordedOn,
 			&i.CreatedAt,
+			&i.CommentCount,
 			&i.UserID,
 			&i.Nickname,
 			&i.Name,
@@ -123,4 +227,25 @@ func (q *Queries) ListSongClips(ctx context.Context, songID uuid.UUID) ([]ListSo
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateClipComment = `-- name: UpdateClipComment :execrows
+UPDATE clip_comments
+SET content   = $1,
+    edited_at = CASE WHEN content <> $1 THEN now() ELSE edited_at END
+WHERE id = $2
+`
+
+type UpdateClipCommentParams struct {
+	Content string    `json:"content"`
+	ID      uuid.UUID `json:"id"`
+}
+
+// Saving the same text again does not mark the comment as edited.
+func (q *Queries) UpdateClipComment(ctx context.Context, arg UpdateClipCommentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateClipComment, arg.Content, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -21,12 +21,13 @@ const (
 	TypeUpload Type = "UPLOAD"
 )
 
-// Person is who added a clip. No student ID: members see it too.
+// Person is who added a clip or wrote a comment. No student ID: members see it too.
 type Person struct {
 	UserID   uuid.UUID `json:"user_id"`
 	Nickname string    `json:"nickname"`
 	Name     string    `json:"name"`
-	// Status is the account status now; clips stay after a member leaves.
+	// Status is the account status now; clips and comments stay after a
+	// member leaves.
 	Status string `json:"status"`
 }
 
@@ -41,6 +42,8 @@ type Clip struct {
 	RecordedOn event.Date `json:"recorded_on"`
 	UploadedBy Person     `json:"uploaded_by"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// CommentCount lets the page show how many without loading them.
+	CommentCount int `json:"comment_count"`
 	// CanDelete is worked out by the service for the member who asks.
 	CanDelete bool `json:"can_delete"`
 }
@@ -114,7 +117,13 @@ func parseURL(raw string) (string, error) {
 
 // parseNote: empty means "no note" (NULL). Same cleaning as song titles.
 func parseNote(raw string) (*string, error) {
-	s := strings.ReplaceAll(strings.Join(strings.Fields(raw), " "), "เเ", "แ")
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1 // e.g. NUL, which Postgres text cannot hold
+		}
+		return r
+	}, raw)
+	s = strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "เเ", "แ")
 	if s == "" {
 		return nil, nil
 	}

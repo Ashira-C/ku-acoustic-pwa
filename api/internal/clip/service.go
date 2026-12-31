@@ -31,6 +31,8 @@ var ErrNotFound = errors.New("clip: not found")
 type store interface {
 	List(ctx context.Context, songID uuid.UUID) ([]Clip, error)
 	Owner(ctx context.Context, id uuid.UUID) (Owner, error) // ErrNotFound if none
+	Comments(ctx context.Context, clipID uuid.UUID) ([]Comment, error)
+	CommentOwner(ctx context.Context, id uuid.UUID) (CommentOwner, error) // ErrCommentNotFound if none
 	// InTx runs fn in one database transaction: every write in fn is kept,
 	// or none is (fn returned an error).
 	InTx(ctx context.Context, fn func(tx txStore) error) error
@@ -43,6 +45,10 @@ type txStore interface {
 	// CreateLink returns song.ErrNotFound if the song was just deleted.
 	CreateLink(ctx context.Context, songID, userID uuid.UUID, f LinkFields) (uuid.UUID, error)
 	Delete(ctx context.Context, id uuid.UUID) error // ErrNotFound if none
+	// CreateComment returns ErrNotFound if the clip was just deleted.
+	CreateComment(ctx context.Context, clipID, userID uuid.UUID, content string) (uuid.UUID, error)
+	UpdateComment(ctx context.Context, id uuid.UUID, content string) error // ErrCommentNotFound if none
+	DeleteComment(ctx context.Context, id uuid.UUID) error                 // ErrCommentNotFound if none
 }
 
 // songs gives the song as the caller may see it: to members, songs of an
@@ -80,6 +86,38 @@ func writable(actor auth.Principal, e event.Event) error {
 	return nil
 }
 
+// visibleClip finds a clip and its song. A clip of a song the caller cannot see
+// does not exist for them.
+func (s *Service) visibleClip(ctx context.Context, actor auth.Principal, id uuid.UUID) (Owner, song.Song, error) {
+	owner, err := s.store.Owner(ctx, id)
+	if err != nil {
+		return Owner{}, song.Song{}, err
+	}
+	sg, err := s.songs.Get(ctx, actor, owner.SongID)
+	if errors.Is(err, song.ErrNotFound) {
+		return Owner{}, song.Song{}, ErrNotFound
+	}
+	if err != nil {
+		return Owner{}, song.Song{}, err
+	}
+	return owner, sg, nil
+}
+
+// inEvent runs fn in a transaction with the event locked, after checking that
+// the event can still be changed.
+func (s *Service) inEvent(ctx context.Context, actor auth.Principal, eventID uuid.UUID, fn func(tx txStore) error) error {
+	return s.store.InTx(ctx, func(tx txStore) error {
+		e, err := tx.ShareLockEvent(ctx, eventID)
+		if err != nil {
+			return err
+		}
+		if err := writable(actor, e); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
 // List returns every clip of a song the caller can see.
 func (s *Service) List(ctx context.Context, actor auth.Principal, songID uuid.UUID) (List, error) {
 	if _, err := s.songs.Get(ctx, actor, songID); err != nil {
@@ -110,14 +148,8 @@ func (s *Service) AddLink(ctx context.Context, actor auth.Principal, songID uuid
 		return List{}, err
 	}
 	var id uuid.UUID
-	err = s.store.InTx(ctx, func(tx txStore) error {
-		e, err := tx.ShareLockEvent(ctx, sg.EventID)
-		if err != nil {
-			return err
-		}
-		if err := writable(actor, e); err != nil {
-			return err
-		}
+	err = s.inEvent(ctx, actor, sg.EventID, func(tx txStore) error {
+		var err error
 		id, err = tx.CreateLink(ctx, songID, actor.UserID, f)
 		return err
 	})
@@ -133,30 +165,16 @@ func (s *Service) AddLink(ctx context.Context, actor auth.Principal, songID uuid
 	return s.list(ctx, actor, songID)
 }
 
-// Delete removes a clip. It answers with the song's updated clips.
+// Delete removes a clip and its comments. It answers with the song's updated clips.
 func (s *Service) Delete(ctx context.Context, actor auth.Principal, id uuid.UUID) (List, error) {
-	owner, err := s.store.Owner(ctx, id)
-	if err != nil {
-		return List{}, err
-	}
-	sg, err := s.songs.Get(ctx, actor, owner.SongID)
-	if errors.Is(err, song.ErrNotFound) {
-		return List{}, ErrNotFound // the caller cannot see the song, so nor its clips
-	}
+	owner, sg, err := s.visibleClip(ctx, actor, id)
 	if err != nil {
 		return List{}, err
 	}
 	if !canDelete(actor, owner.UploadedBy) {
 		return List{}, auth.ErrForbidden
 	}
-	err = s.store.InTx(ctx, func(tx txStore) error {
-		e, err := tx.ShareLockEvent(ctx, sg.EventID)
-		if err != nil {
-			return err
-		}
-		if err := writable(actor, e); err != nil {
-			return err
-		}
+	err = s.inEvent(ctx, actor, sg.EventID, func(tx txStore) error {
 		return tx.Delete(ctx, id)
 	})
 	if err != nil {

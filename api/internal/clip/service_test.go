@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ type fakeStore struct {
 	order     []uuid.UUID
 	beforeTx  func() // something another request does just before the lock
 	createErr error
+	comments  []Comment
+	clipGone  bool // deleted between reading the clip and writing the comment
 }
 
 func (f *fakeStore) List(_ context.Context, songID uuid.UUID) ([]Clip, error) {
@@ -56,9 +59,9 @@ func (f *fakeStore) InTx(_ context.Context, fn func(tx txStore) error) error {
 	if f.beforeTx != nil {
 		f.beforeTx()
 	}
-	before := maps.Clone(f.clips)
+	before, comments := maps.Clone(f.clips), slices.Clone(f.comments)
 	if err := fn(f); err != nil {
-		f.clips = before
+		f.clips, f.comments = before, comments
 		return err
 	}
 	return nil
@@ -92,6 +95,55 @@ func (f *fakeStore) Delete(_ context.Context, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	delete(f.clips, id)
+	return nil
+}
+
+func (f *fakeStore) Comments(_ context.Context, clipID uuid.UUID) ([]Comment, error) {
+	out := []Comment{}
+	for _, c := range f.comments {
+		if c.ClipID == clipID {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeStore) comment(id uuid.UUID) int {
+	return slices.IndexFunc(f.comments, func(c Comment) bool { return c.ID == id })
+}
+
+func (f *fakeStore) CommentOwner(_ context.Context, id uuid.UUID) (CommentOwner, error) {
+	i := f.comment(id)
+	if i < 0 {
+		return CommentOwner{}, ErrCommentNotFound
+	}
+	return CommentOwner{ClipID: f.comments[i].ClipID, AuthorID: f.comments[i].Author.UserID}, nil
+}
+
+func (f *fakeStore) CreateComment(_ context.Context, clipID, userID uuid.UUID, content string) (uuid.UUID, error) {
+	if f.clipGone { // the foreign key
+		return uuid.Nil, ErrNotFound
+	}
+	c := Comment{ID: uuid.New(), ClipID: clipID, Author: Person{UserID: userID}, Content: content}
+	f.comments = append(f.comments, c)
+	return c.ID, nil
+}
+
+func (f *fakeStore) UpdateComment(_ context.Context, id uuid.UUID, content string) error {
+	i := f.comment(id)
+	if i < 0 {
+		return ErrCommentNotFound
+	}
+	f.comments[i].Content = content
+	return nil
+}
+
+func (f *fakeStore) DeleteComment(_ context.Context, id uuid.UUID) error {
+	i := f.comment(id)
+	if i < 0 {
+		return ErrCommentNotFound
+	}
+	f.comments = slices.Delete(f.comments, i, i+1)
 	return nil
 }
 
@@ -185,6 +237,7 @@ func TestLinkInputRules(t *testing.T) {
 		{"misleading user name", func(in *LinkInput) { in.URL = "https://youtube.com@evil.example/abc" }, "url"},
 		{"url too long", func(in *LinkInput) { in.URL = long }, "url"},
 		{"longest note", func(in *LinkInput) { in.Note = strings.Repeat("ก", maxNoteRunes) }, ""},
+		{"control characters in the note", func(in *LinkInput) { in.Note = "a\x00b" }, ""},
 		{"note too long", func(in *LinkInput) { in.Note = strings.Repeat("ก", maxNoteRunes+1) }, "note"},
 		{"today in Bangkok", func(in *LinkInput) { in.RecordedOn = "2027-01-11" }, ""},
 		{"tomorrow", func(in *LinkInput) { in.RecordedOn = "2027-01-12" }, "recorded_on"},

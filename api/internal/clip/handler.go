@@ -15,12 +15,18 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/song"
 )
 
-const maxBodyBytes = 4 << 10
+// Enough for the longest comment in Thai (3 bytes a letter).
+const maxBodyBytes = 8 << 10
 
 type service interface {
 	List(ctx context.Context, actor auth.Principal, songID uuid.UUID) (List, error)
 	AddLink(ctx context.Context, actor auth.Principal, songID uuid.UUID, in LinkInput) (List, error)
 	Delete(ctx context.Context, actor auth.Principal, id uuid.UUID) (List, error)
+
+	ListComments(ctx context.Context, actor auth.Principal, clipID uuid.UUID) (CommentList, error)
+	AddComment(ctx context.Context, actor auth.Principal, clipID uuid.UUID, content string) (CommentList, error)
+	EditComment(ctx context.Context, actor auth.Principal, id uuid.UUID, content string) (CommentList, error)
+	DeleteComment(ctx context.Context, actor auth.Principal, id uuid.UUID) (CommentList, error)
 }
 
 type Handler struct {
@@ -33,16 +39,26 @@ func NewHandler(svc service, logger *slog.Logger) *Handler {
 }
 
 // RegisterRoutes mounts the clip routes. All of them are open to every member;
-// who may delete which clip depends on the clip, so the service decides. Every
-// write answers with the song's whole updated clip list.
-//   - /songs/:id/clips  list and add a link
-//   - /clips/:id        delete (own clip, or any clip for the management team)
+// who may change which clip or comment depends on who wrote it, so the service
+// decides. Every write answers with the whole updated list (the song's clips,
+// or the clip's comments).
+//   - /songs/:id/clips     list and add a link
+//   - /clips/:id           delete (own clip, or any clip for the management team)
+//   - /clips/:id/comments  list and add
+//   - /comments/:id        edit (own) and delete (own, or any for the team)
 func (h *Handler) RegisterRoutes(rg *gin.RouterGroup, requireAuth gin.HandlerFunc) {
 	s := rg.Group("/songs/:id/clips", requireAuth)
 	s.GET("", h.list)
 	s.POST("", h.addLink)
 
-	rg.DELETE("/clips/:id", requireAuth, h.delete)
+	cl := rg.Group("/clips/:id", requireAuth)
+	cl.DELETE("", h.delete)
+	cl.GET("/comments", h.listComments)
+	cl.POST("/comments", h.addComment)
+
+	cm := rg.Group("/comments/:id", requireAuth)
+	cm.PATCH("", h.editComment)
+	cm.DELETE("", h.deleteComment)
 }
 
 func (h *Handler) list(c *gin.Context) {
@@ -66,9 +82,7 @@ func (h *Handler) addLink(c *gin.Context) {
 		return
 	}
 	var req addLinkRequest
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Error(c, http.StatusBadRequest, "invalid_request", "request body must be valid JSON")
+	if !bindJSON(c, &req) {
 		return
 	}
 	l, err := h.svc.AddLink(c.Request.Context(), actor, songID, LinkInput(req))
@@ -84,12 +98,61 @@ func (h *Handler) delete(c *gin.Context) {
 	h.respond(c, http.StatusOK, l, err)
 }
 
-func (h *Handler) respond(c *gin.Context, status int, l List, err error) {
+func (h *Handler) listComments(c *gin.Context) {
+	actor, clipID, ok := h.withID(c, "clip_not_found", "clip not found")
+	if !ok {
+		return
+	}
+	l, err := h.svc.ListComments(c.Request.Context(), actor, clipID)
+	h.respond(c, http.StatusOK, l, err)
+}
+
+type commentRequest struct {
+	Content string `json:"content"`
+}
+
+func (h *Handler) addComment(c *gin.Context) {
+	actor, clipID, ok := h.withID(c, "clip_not_found", "clip not found")
+	if !ok {
+		return
+	}
+	var req commentRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	l, err := h.svc.AddComment(c.Request.Context(), actor, clipID, req.Content)
+	h.respond(c, http.StatusCreated, l, err)
+}
+
+func (h *Handler) editComment(c *gin.Context) {
+	actor, id, ok := h.withID(c, "comment_not_found", "comment not found")
+	if !ok {
+		return
+	}
+	var req commentRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	l, err := h.svc.EditComment(c.Request.Context(), actor, id, req.Content)
+	h.respond(c, http.StatusOK, l, err)
+}
+
+func (h *Handler) deleteComment(c *gin.Context) {
+	actor, id, ok := h.withID(c, "comment_not_found", "comment not found")
+	if !ok {
+		return
+	}
+	l, err := h.svc.DeleteComment(c.Request.Context(), actor, id)
+	h.respond(c, http.StatusOK, l, err)
+}
+
+// respond writes a List or a CommentList, or the error.
+func (h *Handler) respond(c *gin.Context, status int, data any, err error) {
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	c.JSON(status, gin.H{"data": l})
+	c.JSON(status, gin.H{"data": data})
 }
 
 // fail turns a service error into the HTTP response. The codes are stable so
@@ -100,9 +163,11 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	case errors.As(err, &verr):
 		httpx.Error(c, http.StatusBadRequest, "invalid_input", verr.Error())
 	case errors.Is(err, auth.ErrForbidden):
-		httpx.Error(c, http.StatusForbidden, "forbidden", "only the member who added the clip or the management team can delete it")
+		httpx.Error(c, http.StatusForbidden, "forbidden", "you do not have permission to do this")
 	case errors.Is(err, ErrNotFound):
 		httpx.Error(c, http.StatusNotFound, "clip_not_found", "clip not found")
+	case errors.Is(err, ErrCommentNotFound):
+		httpx.Error(c, http.StatusNotFound, "comment_not_found", "comment not found")
 	case errors.Is(err, song.ErrNotFound), errors.Is(err, event.ErrNotFound):
 		httpx.Error(c, http.StatusNotFound, "song_not_found", "song not found")
 	case errors.Is(err, event.ErrCancelled):
@@ -125,4 +190,15 @@ func (h *Handler) withID(c *gin.Context, code, message string) (auth.Principal, 
 		return auth.Principal{}, uuid.Nil, false
 	}
 	return actor, id, true
+}
+
+// bindJSON limits the body and decodes it; on failure it has already
+// written a 400 and returns false.
+func bindJSON(c *gin.Context, dst any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+	if err := c.ShouldBindJSON(dst); err != nil {
+		httpx.Error(c, http.StatusBadRequest, "invalid_request", "request body must be valid JSON")
+		return false
+	}
+	return true
 }

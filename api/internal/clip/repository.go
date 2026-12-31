@@ -18,6 +18,7 @@ import (
 const (
 	foreignKeyViolation = "23503"
 	songForeignKey      = "practice_clips_song_id_fkey"
+	clipForeignKey      = "clip_comments_clip_id_fkey"
 )
 
 // Repository is the only layer of this package that talks to sqlc.
@@ -50,7 +51,8 @@ func (r *Repository) List(ctx context.Context, songID uuid.UUID) ([]Clip, error)
 				Name:     row.Name,
 				Status:   string(row.UserStatus),
 			},
-			CreatedAt: row.CreatedAt,
+			CreatedAt:    row.CreatedAt,
+			CommentCount: int(row.CommentCount),
 		})
 	}
 	return clips, nil
@@ -65,6 +67,41 @@ func (r *Repository) Owner(ctx context.Context, id uuid.UUID) (Owner, error) {
 		return Owner{}, fmt.Errorf("get clip owner: %w", err)
 	}
 	return Owner{SongID: row.SongID, UploadedBy: row.UploadedBy}, nil
+}
+
+func (r *Repository) Comments(ctx context.Context, clipID uuid.UUID) ([]Comment, error) {
+	rows, err := r.q.ListClipComments(ctx, clipID)
+	if err != nil {
+		return nil, fmt.Errorf("list clip comments: %w", err)
+	}
+	comments := make([]Comment, 0, len(rows))
+	for _, row := range rows {
+		comments = append(comments, Comment{
+			ID:     row.ID,
+			ClipID: row.ClipID,
+			Author: Person{
+				UserID:   row.UserID,
+				Nickname: row.Nickname,
+				Name:     row.Name,
+				Status:   string(row.UserStatus),
+			},
+			Content:   row.Content,
+			CreatedAt: row.CreatedAt,
+			EditedAt:  row.EditedAt,
+		})
+	}
+	return comments, nil
+}
+
+func (r *Repository) CommentOwner(ctx context.Context, id uuid.UUID) (CommentOwner, error) {
+	row, err := r.q.GetCommentOwner(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CommentOwner{}, ErrCommentNotFound
+	}
+	if err != nil {
+		return CommentOwner{}, fmt.Errorf("get comment owner: %w", err)
+	}
+	return CommentOwner{ClipID: row.ClipID, AuthorID: row.AuthorID}, nil
 }
 
 func (r *Repository) InTx(ctx context.Context, fn func(tx txStore) error) error {
@@ -108,8 +145,7 @@ func (t txRepository) CreateLink(ctx context.Context, songID, userID uuid.UUID, 
 		Note:       f.Note,
 		RecordedOn: f.RecordedOn.Time(),
 	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation && pgErr.ConstraintName == songForeignKey {
+	if violatesForeignKey(err, songForeignKey) {
 		return uuid.Nil, song.ErrNotFound
 	}
 	if err != nil {
@@ -127,4 +163,44 @@ func (t txRepository) Delete(ctx context.Context, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (t txRepository) CreateComment(ctx context.Context, clipID, userID uuid.UUID, content string) (uuid.UUID, error) {
+	id, err := t.q.CreateClipComment(ctx, db.CreateClipCommentParams{
+		ClipID: clipID, AuthorID: userID, Content: content,
+	})
+	if violatesForeignKey(err, clipForeignKey) {
+		return uuid.Nil, ErrNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create clip comment: %w", err)
+	}
+	return id, nil
+}
+
+func (t txRepository) UpdateComment(ctx context.Context, id uuid.UUID, content string) error {
+	n, err := t.q.UpdateClipComment(ctx, db.UpdateClipCommentParams{ID: id, Content: content})
+	if err != nil {
+		return fmt.Errorf("update clip comment: %w", err)
+	}
+	if n == 0 {
+		return ErrCommentNotFound
+	}
+	return nil
+}
+
+func (t txRepository) DeleteComment(ctx context.Context, id uuid.UUID) error {
+	n, err := t.q.DeleteClipComment(ctx, id)
+	if err != nil {
+		return fmt.Errorf("delete clip comment: %w", err)
+	}
+	if n == 0 {
+		return ErrCommentNotFound
+	}
+	return nil
+}
+
+func violatesForeignKey(err error, constraint string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == foreignKeyViolation && pgErr.ConstraintName == constraint
 }

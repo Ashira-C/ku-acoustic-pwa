@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { useAuth } from "@/components/auth-provider";
+import { ClipSection } from "@/components/clips/clip-section";
 import { SongAvailability } from "@/components/songs/song-availability";
 import { SongFormDialog } from "@/components/songs/song-form-dialog";
 import { SongPlayersDialog } from "@/components/songs/song-players-dialog";
@@ -36,9 +37,9 @@ import { hasRole } from "@/lib/session";
 import { deleteSong, getSong, songErrorMessage, type Song, type SongList } from "@/lib/songs";
 
 /**
- * Song Detail: who plays which part. Practice clips and comments join this
- * page in Phase 6. The management team can edit the song, choose its players
- * and see when the players are free.
+ * Song Detail: who plays which part, and the practice clips with their
+ * comments. The management team can edit the song, choose its players and see
+ * when the players are free.
  */
 export default function SongDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -192,9 +193,7 @@ export default function SongDetailPage() {
 
       {isManager && <SongAvailability songId={song.id} event={event} />}
 
-      <p className="rounded-xl border border-dashed p-4 text-center text-sm text-muted-foreground">
-        คลิปซ้อมและคอมเมนต์ของเพลงนี้จะแสดงที่นี่
-      </p>
+      <ClipSection songId={song.id} editable={event.status !== "CANCELLED"} />
 
       {editable && (
         <>
@@ -225,7 +224,7 @@ export default function SongDetailPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>ลบเพลง {song.title}?</AlertDialogTitle>
-            <AlertDialogDescription>รายชื่อคนเล่นของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้</AlertDialogDescription>
+            <AlertDialogDescription>รายชื่อคนเล่น รอบซ้อม คลิป และคอมเมนต์ของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>ไม่ใช่ตอนนี้</AlertDialogCancel>

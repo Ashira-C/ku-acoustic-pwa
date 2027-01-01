@@ -54,6 +54,48 @@ func (ns NullEventStatus) Value() (driver.Value, error) {
 	return string(ns.EventStatus), nil
 }
 
+type PracticeClipType string
+
+const (
+	PracticeClipTypeLINK   PracticeClipType = "LINK"
+	PracticeClipTypeUPLOAD PracticeClipType = "UPLOAD"
+)
+
+func (e *PracticeClipType) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PracticeClipType(s)
+	case string:
+		*e = PracticeClipType(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PracticeClipType: %T", src)
+	}
+	return nil
+}
+
+type NullPracticeClipType struct {
+	PracticeClipType PracticeClipType `json:"practice_clip_type"`
+	Valid            bool             `json:"valid"` // Valid is true if PracticeClipType is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPracticeClipType) Scan(value interface{}) error {
+	if value == nil {
+		ns.PracticeClipType, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PracticeClipType.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPracticeClipType) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PracticeClipType), nil
+}
+
 type ScheduleIssueKind string
 
 const (
@@ -196,6 +238,15 @@ type AvailabilityWeek struct {
 	SubmittedAt time.Time `json:"submitted_at"`
 }
 
+type ClipComment struct {
+	ID        uuid.UUID  `json:"id"`
+	ClipID    uuid.UUID  `json:"clip_id"`
+	AuthorID  uuid.UUID  `json:"author_id"`
+	Content   string     `json:"content"`
+	CreatedAt time.Time  `json:"created_at"`
+	EditedAt  *time.Time `json:"edited_at"`
+}
+
 type Event struct {
 	ID                 uuid.UUID   `json:"id"`
 	Title              string      `json:"title"`
@@ -224,6 +275,18 @@ type Part struct {
 	ID           uuid.UUID `json:"id"`
 	Name         string    `json:"name"`
 	DisplayOrder int16     `json:"display_order"`
+}
+
+type PracticeClip struct {
+	ID         uuid.UUID        `json:"id"`
+	SongID     uuid.UUID        `json:"song_id"`
+	UploadedBy uuid.UUID        `json:"uploaded_by"`
+	Type       PracticeClipType `json:"type"`
+	Url        *string          `json:"url"`
+	StorageKey *string          `json:"storage_key"`
+	Note       *string          `json:"note"`
+	RecordedOn time.Time        `json:"recorded_on"`
+	CreatedAt  time.Time        `json:"created_at"`
 }
 
 type RefreshToken struct {

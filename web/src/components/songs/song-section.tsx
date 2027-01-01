@@ -256,7 +256,7 @@ export function SongSection({ event, me }: Props) {
                               onDelete={() =>
                                 setPending({
                                   title: `ลบเพลง ${s.title}?`,
-                                  description: "รายชื่อคนเล่นและรอบซ้อมของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้",
+                                  description: "รายชื่อคนเล่น รอบซ้อม คลิป และคอมเมนต์ของเพลงนี้จะถูกลบด้วย กู้คืนไม่ได้",
                                   confirmLabel: "ลบเพลง",
                                   destructive: true,
                                   run: () => deleteSong(s.id),

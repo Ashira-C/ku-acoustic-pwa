@@ -13,6 +13,7 @@ import (
 
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/auth"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/availability"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/clip"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/config"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
@@ -87,7 +88,9 @@ func run() error {
 	eventService := event.NewService(event.NewRepository(pool, queries), logger)
 	eventHandler := event.NewHandler(eventService, logger)
 	signupHandler := signup.NewHandler(signup.NewService(signup.NewRepository(pool, queries), eventService, logger), logger)
-	songHandler := song.NewHandler(song.NewService(song.NewRepository(pool, queries), eventService, logger), logger)
+	songService := song.NewService(song.NewRepository(pool, queries), eventService, logger)
+	songHandler := song.NewHandler(songService, logger)
+	clipHandler := clip.NewHandler(clip.NewService(clip.NewRepository(pool, queries), songService, logger), logger)
 	availabilityHandler := availability.NewHandler(availability.NewService(availability.NewRepository(pool, queries), logger), logger)
 	roomHandler := room.NewHandler(room.NewService(room.NewRepository(queries), logger), logger)
 	scheduleHandler := schedule.NewHandler(
@@ -112,6 +115,7 @@ func run() error {
 		Events:  eventHandler,
 		Signups: signupHandler,
 		Songs:   songHandler,
+		Clips:   clipHandler,
 
 		Availability: availabilityHandler,
 		Rooms:        roomHandler,

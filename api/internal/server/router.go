@@ -12,6 +12,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/httpx"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/notification"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/room"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/schedule"
@@ -35,6 +36,8 @@ type Deps struct {
 	Rooms        *room.Handler
 	// Schedule is the weekly rehearsal scheduler (settings for now).
 	Schedule *schedule.Handler
+	// Notifications is each member's own mailbox.
+	Notifications *notification.Handler
 
 	// RequireAuth rejects requests without a valid access token.
 	RequireAuth gin.HandlerFunc
@@ -62,6 +65,7 @@ func NewRouter(d Deps) *gin.Engine {
 	d.Availability.RegisterRoutes(v1, d.RequireAuth)
 	d.Rooms.RegisterRoutes(v1, d.RequireAuth)
 	d.Schedule.RegisterRoutes(v1, d.RequireAuth)
+	d.Notifications.RegisterRoutes(v1, d.RequireAuth)
 
 	return r
 }

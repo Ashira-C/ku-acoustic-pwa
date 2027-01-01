@@ -18,6 +18,7 @@ import (
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/db"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/event"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/health"
+	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/notification"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/part"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/platform"
 	"github.com/Ashira-C/ku-acoustic-pwa/api/internal/ratelimit"
@@ -99,6 +100,8 @@ func run() error {
 		logger.Warn("SCHEDULER_KEY is not set: the weekly schedule job endpoint is off")
 	}
 
+	notificationHandler := notification.NewHandler(notification.NewService(notification.NewRepository(queries)), logger)
+
 	healthHandler := health.NewHandler(map[string]health.CheckFunc{
 		"postgres": pool.Ping,
 		"redis": func(ctx context.Context) error {
@@ -117,9 +120,10 @@ func run() error {
 		Songs:   songHandler,
 		Clips:   clipHandler,
 
-		Availability: availabilityHandler,
-		Rooms:        roomHandler,
-		Schedule:     scheduleHandler,
+		Availability:  availabilityHandler,
+		Rooms:         roomHandler,
+		Schedule:      scheduleHandler,
+		Notifications: notificationHandler,
 
 		RequireAuth: auth.RequireAuth(accessTokens),
 	})
